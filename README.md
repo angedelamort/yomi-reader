@@ -45,7 +45,8 @@ Docker: copy `.env.example` → `.env`, set `PLEX_MACHINE_ID`, edit the library 
 `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d`.
 
 Plex sign-in uses a browser popup (no public callback URL). Shared Plex users can log in; the
-server owner becomes admin. OPDS Basic auth needs a **local** account.
+server owner becomes admin. OPDS and the reMarkable `/eink` API still accept HTTP Basic with a
+**local** password account (create one under Admin → Users).
 
 ## Releases (Synology / Docker)
 
