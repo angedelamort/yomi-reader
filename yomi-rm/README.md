@@ -20,9 +20,9 @@ Yomi exposes:
 | `GET /eink/chapters/{id}/screens/{n}?mode=rtl&fit=page&rotate=auto` | JPEG screen for the layout |
 | `PUT /eink/chapters/{id}/progress` | `{screen, completed}` |
 
-Auth: session cookie or **HTTP Basic** (same as OPDS). With Plex-only auth,
-create a local password user for the tablet, or run with `AUTH_PROVIDER=mock`
-on the LAN.
+Auth: session cookie or **HTTP Basic** (same as OPDS). With Plex browser auth,
+create a local password user for the tablet (Admin → Users); Basic is accepted
+on `/eink` and `/opds` only. Or run with `AUTH_PROVIDER=mock` on the LAN.
 
 Screens are cached by chapter and layout under `DATA_PATH/cache/eink/`.
 Omit `fit=page` to use normal reading-mode behavior. Whole-page fit scales the entire original image into the screen, including landscape spreads.

@@ -23,8 +23,8 @@ type Provider interface {
 	HandleCallback(w http.ResponseWriter, r *http.Request) (*User, error)
 }
 
-// PasswordAuthenticator verifies a username/password pair. It backs both the
-// JSON login endpoint and HTTP Basic auth on the OPDS routes.
+// PasswordAuthenticator verifies a username/password pair. It backs the JSON
+// login endpoint (local provider) and HTTP Basic auth on OPDS / eink routes.
 type PasswordAuthenticator interface {
 	Authenticate(username, password string) (*User, error)
 }

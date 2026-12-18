@@ -79,7 +79,10 @@ func main() {
 		log.Printf("auth: mock provider (user=%q admin=%v)", cfg.MockUser, cfg.MockAdmin)
 	case "plex":
 		provider = auth.NewPlexProvider("Yomi Reader", cfg.PlexMachineID, cfg.PublicBaseURL, secureCookies)
-		log.Printf("auth: plex provider (machine=%s)", cfg.PlexMachineID)
+		// OPDS / eink accept HTTP Basic with a local password user even when
+		// the browser login path is Plex-only.
+		mw.SetBasicAuthenticator(auth.NewLocalProvider(store))
+		log.Printf("auth: plex provider (machine=%s; basic=local for OPDS/eink)", cfg.PlexMachineID)
 	default:
 		local := auth.NewLocalProvider(store)
 		provider = local
