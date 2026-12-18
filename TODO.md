@@ -2,6 +2,17 @@
 
 Planned work beyond the current README feature set.
 
+## reMarkable 1 (yomi-rm)
+
+Server `/eink` API + tablet client scaffolding are in-tree (`yomi-rm/`,
+`cmd/yomi-rm`, `library/eink*.go`). Still to validate on hardware:
+
+- Framebuffer geometry / ioctl against a live rM1 (`-test-pattern`)
+- Evdev names, touch axis orientation, JPEG decode latency
+- Wi-Fi / sleep behaviour with `xochitl` stopped
+- Phase 2: Tailscale userspace proxy profile
+- Toltec launcher integration later
+
 ## New chapter alerts
 
 Autoscan already updates the catalog; there is still no user-facing signal.

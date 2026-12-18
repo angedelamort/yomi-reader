@@ -1,0 +1,10 @@
+{
+  "server_url": "http://192.168.1.10:8098",
+  "proxy_url": "",
+  "username": "dev",
+  "password": "",
+  "full_refresh_every": 6,
+  "invert_buttons": false,
+  "fit_whole_page": false,
+  "auto_rotate_spreads": false
+}

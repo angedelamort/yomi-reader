@@ -271,6 +271,16 @@ func NewMux(d Deps) *http.ServeMux {
 	mux.Handle("PUT /api/favorites/{seriesId}", auth_(lib.SetFavorite))
 	mux.Handle("DELETE /api/favorites/{seriesId}", auth_(lib.SetFavorite))
 
+	// --- E-ink (reMarkable) — session cookie or HTTP Basic ---
+	eink := func(h http.HandlerFunc) http.Handler { return d.Mw.RequireAuthOrBasic(h) }
+	mux.Handle("GET /eink/series", eink(lib.EinkListSeries))
+	mux.Handle("GET /eink/series/{id}/chapters", eink(lib.EinkListChapters))
+	mux.Handle("GET /eink/covers/{seriesId}", eink(lib.Cover))
+	mux.Handle("PUT /eink/series/{id}/reader-mode", eink(lib.EinkPutSeriesReaderMode))
+	mux.Handle("GET /eink/chapters/{id}/screens", eink(lib.EinkScreensCount))
+	mux.Handle("GET /eink/chapters/{id}/screens/{n}", eink(lib.EinkScreen))
+	mux.Handle("PUT /eink/chapters/{id}/progress", eink(lib.EinkPutProgress))
+
 	// --- Admin ---
 	mux.Handle("GET /api/admin/browse", admin(lib.AdminBrowseDirs))
 	mux.Handle("GET /api/admin/libraries", admin(lib.AdminListLibraries))
@@ -309,7 +319,7 @@ func NewMux(d Deps) *http.ServeMux {
 	fileServer := setNoCache(http.FileServer(http.Dir(staticDir)))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/opds/") {
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/opds/") || strings.HasPrefix(p, "/eink/") {
 			writeJSONErr(w, http.StatusNotFound, "not found")
 			return
 		}
@@ -382,7 +392,7 @@ func LogRequests(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		if strings.Contains(r.URL.Path, "/page/") || strings.HasPrefix(r.URL.Path, "/api/covers/") {
+		if strings.Contains(r.URL.Path, "/page/") || strings.Contains(r.URL.Path, "/screens/") || strings.HasPrefix(r.URL.Path, "/api/covers/") || strings.HasPrefix(r.URL.Path, "/eink/covers/") {
 			if rec.status < 400 {
 				return
 			}

@@ -21,7 +21,7 @@ var ValidRandomRefreshMinutes = map[int]bool{
 }
 
 // ValidReaderModes lists accepted values for default_reader_mode / per-series readerMode.
-// "auto" is only valid as an admin default (resolved to webtoon by the client).
+// "auto" is valid as an admin default or tablet preference.
 var ValidReaderModes = map[string]bool{"auto": true, "ltr": true, "rtl": true, "vertical": true, "webtoon": true}
 
 // ValidSeriesReaderModes lists modes a user may pin on a series.

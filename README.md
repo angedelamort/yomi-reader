@@ -20,6 +20,8 @@ sources/series/chapters and read. Self-hosted in Go (no CGO); the library stays 
   for OPDS Basic; mock for dev.
 * **OPDS 1.2**, installable **PWA** (EN/FR SPA, no frontend build), incremental + watched scan,
   ComicInfo metadata, Synology-friendly Docker releases.
+* **reMarkable 1 e-ink** — `/eink` screen API (server-side manga/webtoon prep) and `yomi-rm`
+  tablet client ([yomi-rm/README.md](yomi-rm/README.md)).
 
 See [TODO.md](TODO.md) for planned work.
 
