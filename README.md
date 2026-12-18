@@ -54,13 +54,14 @@ git tag -a v0.1.0 -m "Release v0.1.0"
 git push origin v0.1.0
 ```
 
-GitHub Actions publishes multi-arch images to GHCR and attaches offline tarballs to the release.
+GitHub Actions publishes multi-arch images to GHCR and attaches offline tarballs and the reMarkable 1 client to the release.
 
 | Artifact | Use |
 |---|---|
 | `ghcr.io/angedelamort/yomi-reader:latest` | `docker pull` |
 | `yomi-reader-vX.Y.Z.tar.gz` | pinned offline image |
 | `yomi-reader-latest.tar.gz` | **Synology** — Container Manager → Image → Add from file |
+| `yomi-rm-linux-armv7` | reMarkable 1 tablet executable ([installation](yomi-rm/README.md#install-on-rm1-usb-ssh)) |
 
 Local build: `make release VERSION=v0.1.0` (Windows: `.\scripts\release.ps1 -Version v0.1.0`).
 
