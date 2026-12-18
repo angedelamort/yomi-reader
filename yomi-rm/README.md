@@ -1,0 +1,140 @@
+# yomi-rm
+
+Native reMarkable 1 client for [yomi-reader](../README.md). The tablet only
+displays pre-rendered 1404×1872 grayscale screens; yomi prepares them via the
+`/eink/...` API.
+
+Design notes: [DESIGN.md](./DESIGN.md).
+
+## Server (already in this repo)
+
+Yomi exposes:
+
+| Route | Purpose |
+|---|---|
+| `GET /eink/series?tab=browse&offset=0&limit=200` | paginated Recents, Updates, or Browse catalog + reading mode |
+| `GET /eink/covers/{seriesId}` | series cover |
+| `GET /eink/series/{id}/chapters` | chapters + read/last screen |
+| `PUT /eink/series/{id}/reader-mode` | `{readerMode}` shared with the web reader |
+| `GET /eink/chapters/{id}/screens?mode=auto&fit=page&rotate=auto` | `{count, readerMode, format, landscapeScreens}` (builds cache for the layout) |
+| `GET /eink/chapters/{id}/screens/{n}?mode=rtl&fit=page&rotate=auto` | JPEG screen for the layout |
+| `PUT /eink/chapters/{id}/progress` | `{screen, completed}` |
+
+Auth: session cookie or **HTTP Basic** (same as OPDS). With Plex-only auth,
+create a local password user for the tablet, or run with `AUTH_PROVIDER=mock`
+on the LAN.
+
+Screens are cached by chapter and layout under `DATA_PATH/cache/eink/`.
+Omit `fit=page` to use normal reading-mode behavior. Whole-page fit scales the entire original image into the screen, including landscape spreads.
+Add `rotate=auto` to fit wide source images into a landscape canvas and receive their zero-based screen indices in `landscapeScreens`. Portrait pages keep their normal dimensions. Webtoon panel cuts remain vertical with whole-page fit off.
+Update the Yomi server alongside the tablet binary to enable the cover and reading-mode routes.
+
+## Install on rM1 (USB SSH)
+
+Layout on the tablet (all under the large `/home` partition):
+
+| Path | Role |
+|---|---|
+| `/home/root/apps/yomi-rm` | binary (remux-friendly `~/apps`) |
+| `/home/root/.config/yomi-rm/config.json` | settings |
+| `/home/root/.cache/yomi-rm/` | on-device screen cache |
+
+Do **not** install on `/` — the rootfs is ~228 MB and nearly full; `/home` has gigabytes free.
+
+### 1. Build (from the repo root)
+
+```bash
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/yomi-rm ./cmd/yomi-rm
+```
+
+PowerShell:
+
+```powershell
+$env:GOOS="linux"; $env:GOARCH="arm"; $env:GOARM="7"; $env:CGO_ENABLED="0"
+go build -ldflags="-s -w" -o dist/yomi-rm ./cmd/yomi-rm
+```
+
+### 2. Copy binary + create dirs
+
+Password: Settings → Help → Copyrights and licenses. USB address is `10.11.99.1`.
+
+```bash
+ssh root@10.11.99.1 "mkdir -p /home/root/apps /home/root/.config/yomi-rm /home/root/.cache/yomi-rm"
+scp dist/yomi-rm root@10.11.99.1:/home/root/apps/yomi-rm
+ssh root@10.11.99.1 "chmod +x /home/root/apps/yomi-rm"
+```
+
+### 3. Config
+
+Prefer the **in-app Settings** screen (Library → Home, or the **Settings** button in the top right). Set **Server URL**, username, password, then **Save & connect**. Values are written to:
+
+`/home/root/.config/yomi-rm/config.json`
+
+Optional seed file (then change anytime in Settings):
+
+```bash
+scp yomi-rm/config.example.json root@10.11.99.1:/home/root/.config/yomi-rm/config.json
+```
+
+```json
+{
+  "server_url": "http://10.0.0.84:8098",
+  "proxy_url": "",
+  "username": "dev",
+  "password": "dev",
+  "full_refresh_every": 6,
+  "invert_buttons": false,
+  "fit_whole_page": false,
+  "auto_rotate_spreads": false
+}
+```
+
+Use your PC’s LAN IP (or `http://10.11.99.4:8098` over USB). First launch with an empty/missing URL opens Settings automatically.
+
+## Run on device
+
+USB SSH (`ssh root@10.11.99.1`), then:
+
+```sh
+systemctl stop xochitl   # done automatically unless -no-xochitl
+/home/root/apps/yomi-rm
+# Ctrl-C restores xochitl via defer; or:
+systemctl start xochitl
+```
+
+Useful flags:
+
+- `-test-pattern` — grayscale bands + checker, then exit (validates fb/ioctl)
+- `-no-xochitl` — skip stop/start (host stub, or xochitl already stopped)
+- `-config /path/to.json`
+
+## Navigation
+
+- The Library displays nine covers per page. Recents shows the series you have read, Updates shows the latest updated series, and Browse shows the alphabetical catalog. Turn pages with Previous / Next or the physical left and right buttons.
+- Tap a cover for the series page, where Resume shows the saved chapter and page. Start over begins the first chapter, and Last chapter begins the final chapter. Tap any chapter number to open it.
+- Select a reading mode on the series page. Auto fit detects ordinary manga pages or tall webtoon strips. Left-to-right and right-to-left open paged manga in the corresponding direction. Vertical fits individual pages, while Webtoon uses the server's panel-aware cuts.
+- Tap the left or right third of the reader in horizontal modes, or the top or bottom third in vertical and webtoon modes, to turn pages. Tap the middle for the reader controls, page scrubber, chapter navigation, and reading-mode buttons. Tap Close or the middle again to return to full-screen reading.
+- Enable Whole page in the reader controls to fit every source image in its entirety with your selected reading direction. This preference is saved on the tablet.
+- Enable Auto-rotate beside Whole page to display double-page spreads sideways. Turn the tablet counterclockwise to read them with the page, controls and touch zones in landscape. Portrait pages return to the normal orientation. This preference is also saved on the tablet.
+- The physical Home button returns to the series page or Library.
+
+## Host dry-run (Windows/macOS/Linux)
+
+```bash
+go run ./cmd/yomi-rm -no-xochitl -config ./yomi-rm/config.example.json
+```
+
+Framebuffer frames are written as PNGs under `yomi-rm-fb-out/`.
+Stdin keys: `l`/`r` turn pages, `h` home/back (Settings on Library), `s` Settings, `o`/Enter confirm or toggle the reader controls, `tap X Y` tap screen coordinates, `q` quit.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `cmd/yomi-rm` | entrypoint |
+| `yomirm/fb` | `/dev/fb0` mmap + MXCFB refresh (linux) / PNG stub |
+| `yomirm/input` | evdev buttons + touch (linux) / stdin stub |
+| `yomirm/api` | `/eink` HTTP client |
+| `yomirm/cache` | on-device JPEG + RGB565 ring |
+| `yomirm/ui` | series → chapters → reader |
+| `library/eink*.go` | server pipeline + routes |

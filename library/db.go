@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS favorites (
   PRIMARY KEY (username, series_id)
 );
 
--- Per-user reader mode for a series (ltr | rtl | vertical | webtoon).
+-- Per-user reader mode for a series (ltr | rtl | vertical | webtoon | auto).
 CREATE TABLE IF NOT EXISTS series_preferences (
   username    TEXT NOT NULL COLLATE NOCASE REFERENCES users(username) ON DELETE CASCADE ON UPDATE CASCADE,
   series_id   TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,

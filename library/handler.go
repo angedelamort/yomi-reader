@@ -25,6 +25,7 @@ type Handler struct {
 	scanner *Scanner
 	covers  *CoverService
 	auto    *AutoScanner
+	eink    *EinkService
 }
 
 // NewHandler wires the handler to its services.
@@ -979,6 +980,10 @@ func (h *Handler) SetFavorite(w http.ResponseWriter, r *http.Request) {
 
 // PutSeriesReaderMode stores the user's reader mode for a series.
 func (h *Handler) PutSeriesReaderMode(w http.ResponseWriter, r *http.Request) {
+	h.putSeriesReaderMode(w, r, false)
+}
+
+func (h *Handler) putSeriesReaderMode(w http.ResponseWriter, r *http.Request, allowAuto bool) {
 	v, ok := h.viewer(w, r)
 	if !ok {
 		return
@@ -998,8 +1003,12 @@ func (h *Handler) PutSeriesReaderMode(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if !ValidSeriesReaderModes[in.ReaderMode] {
-		writeErr(w, http.StatusBadRequest, "readerMode must be one of ltr, rtl, vertical, webtoon")
+	if !ValidSeriesReaderModes[in.ReaderMode] && !(allowAuto && in.ReaderMode == "auto") {
+		message := "readerMode must be one of ltr, rtl, vertical, webtoon"
+		if allowAuto {
+			message += ", auto"
+		}
+		writeErr(w, http.StatusBadRequest, message)
 		return
 	}
 	if err := h.store.SetSeriesReaderMode(v.Username, se.ID, in.ReaderMode); err != nil {

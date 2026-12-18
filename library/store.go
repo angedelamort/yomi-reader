@@ -627,7 +627,7 @@ func (s *Store) ListSeries(v Viewer, q SeriesQuery) (*SeriesPage, error) {
 	}
 	order := col.expr + " " + dir
 	if col.expr != "RANDOM()" {
-		order += ", s.sort_title COLLATE NOCASE ASC"
+		order += ", s.sort_title COLLATE NOCASE ASC, s.id ASC"
 	}
 
 	limit := clampInt(q.Limit, 1, 200)
@@ -713,6 +713,15 @@ func (s *Store) ListNewest(v Viewer, kind string, limit int, ageMode string) ([]
 	args = append(args, limit)
 	return s.querySeriesList(`SELECT `+seriesCols+` FROM series s WHERE `+ac+
 		` ORDER BY `+col+` DESC, s.sort_title COLLATE NOCASE LIMIT ?`, args...)
+}
+
+// ListRecentlyRead returns the viewer's reading history, most recently read first.
+func (s *Store) ListRecentlyRead(v Viewer, offset, limit int) ([]*Series, error) {
+	ac, args := accessClause(v, "s")
+	full := append([]any{v.Username, v.Username}, args...)
+	full = append(full, clampInt(limit, 1, 200), max(0, offset))
+	return s.querySeriesList(`SELECT `+seriesCols+` FROM reading_progress rp JOIN series s ON s.id = rp.series_id
+		WHERE rp.username = ? AND `+ac+` ORDER BY rp.updated_at DESC, s.sort_title COLLATE NOCASE, s.id LIMIT ? OFFSET ?`, full...)
 }
 
 // ListRandom returns a sample of series visible to v, shuffled deterministically

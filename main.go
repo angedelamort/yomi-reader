@@ -32,7 +32,8 @@ func main() {
 	}
 
 	coverDir := filepath.Join(cfg.DataPath, "cache", "covers")
-	for _, dir := range []string{cfg.DataPath, coverDir} {
+	einkDir := filepath.Join(cfg.DataPath, "cache", "eink")
+	for _, dir := range []string{cfg.DataPath, coverDir, einkDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			log.Fatalf("create %s: %v", dir, err)
 		}
@@ -54,6 +55,7 @@ func main() {
 
 	handler := library.NewHandler(store, scanner, covers)
 	handler.SetAutoScanner(autoScan)
+	handler.SetEink(library.NewEinkService(store, einkDir))
 
 	// --- Auth wiring ---
 	secureCookies := cfg.AuthProvider != "mock" && cfg.CookieSecure
