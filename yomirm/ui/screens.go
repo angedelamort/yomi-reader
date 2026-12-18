@@ -508,14 +508,10 @@ func (a *App) toggleReaderMenu() error {
 	landscape := a.info.IsLandscape(a.screen)
 	if a.menu {
 		a.menu = false
-		return a.drawReaderFrame(pixels, landscape, true)
+		return a.fb.DrawRGB565(pixels, fb.WaveformGC16, true)
 	}
 	w, h := a.readerSize()
-	img := newCanvas(w, h)
-	for i := range img.Pix {
-		p := uint16(pixels[2*i]) | uint16(pixels[2*i+1])<<8
-		img.Pix[i] = uint8(((p >> 5) & 63) * 255 / 63)
-	}
+	img := a.readerMenuCanvas(pixels)
 	layout := a.readerMenuLayout()
 	fillRect(img, image.Rect(0, 0, w, 137), colWhite)
 	fillRect(img, image.Rect(0, 135, w, 138), colBlack)

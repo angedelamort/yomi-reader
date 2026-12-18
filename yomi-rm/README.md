@@ -41,7 +41,11 @@ Layout on the tablet (all under the large `/home` partition):
 
 Do **not** install on `/` — the rootfs is ~228 MB and nearly full; `/home` has gigabytes free.
 
-### 1. Build (from the repo root)
+### 1. Download or build
+
+Download [yomi-rm-linux-armv7](https://github.com/angedelamort/yomi-read/releases/latest/download/yomi-rm-linux-armv7) from the latest GitHub release and save it as `dist/yomi-rm`.
+
+To build from source (from the repo root):
 
 ```bash
 GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/yomi-rm ./cmd/yomi-rm
@@ -117,6 +121,8 @@ Useful flags:
 - Enable Whole page in the reader controls to fit every source image in its entirety with your selected reading direction. This preference is saved on the tablet.
 - Enable Auto-rotate beside Whole page to display double-page spreads sideways. Turn the tablet counterclockwise to read them with the page, controls and touch zones in landscape. Portrait pages return to the normal orientation. This preference is also saved on the tablet.
 - The physical Home button returns to the series page or Library.
+
+While reading, the client prepares the next three pages as RGB565 framebuffer buffers in the background, including landscape rotation. The in-memory cache holds four decoded screens (about 20 MiB on a reMarkable 1), and downloaded JPEGs remain available in the disk cache.
 
 ## Host dry-run (Windows/macOS/Linux)
 

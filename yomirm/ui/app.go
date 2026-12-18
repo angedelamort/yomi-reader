@@ -1,12 +1,9 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"image"
-	"image/jpeg"
 	"log"
 	"strings"
 
@@ -15,8 +12,6 @@ import (
 	"yomi-reader/yomirm/config"
 	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
-
-	xdraw "golang.org/x/image/draw"
 )
 
 // App is the top-level UI state machine.
@@ -50,6 +45,8 @@ type App struct {
 	turns          int
 	menu           bool
 	cancelPrefetch context.CancelFunc
+	prefetchPages  chan int
+	prefetchDone   chan struct{}
 
 	// Settings / on-screen keyboard.
 	settingsSel settingsField
@@ -377,7 +374,7 @@ func (a *App) displayChapter(chapter, screen int, info *api.ScreensInfo, mode st
 	if err != nil {
 		return err
 	}
-	if err := a.drawReaderFrame(pixels, info.IsLandscape(screen), true); err != nil {
+	if err := a.fb.DrawRGB565(pixels, fb.WaveformGC16, true); err != nil {
 		return err
 	}
 	a.selChap = chapter
@@ -386,8 +383,8 @@ func (a *App) displayChapter(chapter, screen int, info *api.ScreensInfo, mode st
 	a.pageMode = mode
 	a.turns, a.menu = 0, false
 	a.view = viewReader
-	a.recordProgress()
 	a.startPrefetch()
+	a.recordProgress()
 	return nil
 }
 
@@ -468,12 +465,12 @@ func (a *App) jumpTo(n int) error {
 	a.turns++
 	landscape := a.info.IsLandscape(n)
 	full := a.menu || landscape != a.info.IsLandscape(a.screen) || (a.cfg.FullRefreshEvery > 0 && a.turns%a.cfg.FullRefreshEvery == 0)
-	if err := a.drawReaderFrame(pixels, landscape, full); err != nil {
+	if err := a.fb.DrawRGB565(pixels, fb.WaveformGC16, full); err != nil {
 		return err
 	}
 	a.screen, a.menu = n, false
-	a.recordProgress()
 	a.startPrefetch()
+	a.recordProgress()
 	return nil
 }
 
@@ -564,72 +561,6 @@ func (a *App) screenCacheKey(chapterID string, layout api.ScreenLayout, format s
 		mode = format
 	}
 	return "screen-v3-" + a.cachePrefix + "-" + mode + "-" + chapterID
-}
-
-func (a *App) loadScreenRGB565(chapterID string, n int, layout api.ScreenLayout, info *api.ScreensInfo) ([]byte, error) {
-	key := a.screenCacheKey(chapterID, layout, info.Format)
-	if p := a.cache.GetDecoded(key, n); p != nil {
-		return p, nil
-	}
-	jpegBytes, _ := a.cache.GetJPEG(key, n)
-	img, err := jpeg.Decode(bytes.NewReader(jpegBytes))
-	if err != nil {
-		jpegBytes, err = a.client.FetchScreen(context.Background(), chapterID, n, layout)
-		if err != nil {
-			return nil, err
-		}
-		img, err = jpeg.Decode(bytes.NewReader(jpegBytes))
-		if err != nil {
-			return nil, err
-		}
-		_ = a.cache.PutJPEG(key, n, jpegBytes)
-	}
-	w, h := a.screenSize(info.IsLandscape(n))
-	canvas, ok := img.(*image.Gray)
-	if !ok || canvas.Bounds().Dx() != w || canvas.Bounds().Dy() != h || canvas.Stride != w || len(canvas.Pix) != w*h {
-		canvas = newCanvas(w, h)
-		xdraw.ApproxBiLinear.Scale(canvas, fitImageRect(canvas.Bounds(), img.Bounds()), img, img.Bounds(), xdraw.Src, nil)
-	}
-	pixels := fb.GrayToRGB565(canvas.Pix, w, h)
-	a.cache.PutDecoded(key, n, pixels)
-	return pixels, nil
-}
-
-func (a *App) stopPrefetch() {
-	if a.cancelPrefetch != nil {
-		a.cancelPrefetch()
-		a.cancelPrefetch = nil
-	}
-}
-
-func (a *App) startPrefetch() {
-	a.stopPrefetch()
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancelPrefetch = cancel
-	// Capture all reader and connection state before starting background work.
-	client := *a.client
-	id, count := a.chapterID, a.info.Count
-	layout := a.screenLayout(a.pageMode)
-	key := a.screenCacheKey(id, layout, a.info.Format)
-	from := a.screen + 1
-	go func() {
-		for i := from; i < min(from+3, count); i++ {
-			if ctx.Err() != nil {
-				return
-			}
-			if a.cache.GetDecoded(key, i) != nil {
-				continue
-			}
-			if b, _ := a.cache.GetJPEG(key, i); b != nil {
-				continue
-			}
-			data, err := client.FetchScreen(ctx, id, i, layout)
-			if err != nil {
-				return
-			}
-			_ = a.cache.PutJPEG(key, i, data)
-		}
-	}()
 }
 
 func (a *App) showError(err error) {

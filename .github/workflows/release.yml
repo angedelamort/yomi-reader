@@ -27,6 +27,21 @@ jobs:
         with:
           ref: ${{ steps.vars.outputs.tag }}
 
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build yomi-rm (reMarkable 1)
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -ldflags="-s -w" -o dist/yomi-rm-linux-armv7 ./cmd/yomi-rm
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
@@ -73,11 +88,13 @@ jobs:
             gh release upload "$TAG" \
               "dist/yomi-reader-$TAG.tar.gz" \
               "dist/yomi-reader-latest.tar.gz" \
+              "dist/yomi-rm-linux-armv7" \
               --clobber
           else
             gh release create "$TAG" \
               --title "$TAG" \
               --generate-notes \
               "dist/yomi-reader-$TAG.tar.gz" \
-              "dist/yomi-reader-latest.tar.gz"
+              "dist/yomi-reader-latest.tar.gz" \
+              "dist/yomi-rm-linux-armv7"
           fi

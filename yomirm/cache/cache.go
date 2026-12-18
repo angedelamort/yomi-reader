@@ -3,6 +3,8 @@
 package cache
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,10 +17,18 @@ type Store struct {
 	dir      string
 	maxBytes int64
 
-	mu     sync.Mutex
-	mem    map[string][]byte // key -> RGB565 pixels
-	order  []string
-	maxMem int
+	diskMu   sync.Mutex
+	mu       sync.Mutex
+	mem      map[string][]byte // key -> RGB565 pixels
+	order    []string
+	maxMem   int
+	decoding map[string]*decodedLoad
+}
+
+type decodedLoad struct {
+	done   chan struct{}
+	pixels []byte
+	err    error
 }
 
 // New creates a disk cache under dir.
@@ -33,7 +43,8 @@ func New(dir string, maxDiskBytes int64) (*Store, error) {
 		dir:      dir,
 		maxBytes: maxDiskBytes,
 		mem:      map[string][]byte{},
-		maxMem:   4, // ~5 MiB each on rM1
+		maxMem:   4, // current page + three upcoming pages, ~5 MiB each on rM1
+		decoding: map[string]*decodedLoad{},
 	}, nil
 }
 
@@ -76,8 +87,8 @@ func (s *Store) GetFreshJPEG(chapterID string, n int, maxAge time.Duration) ([]b
 
 // PutJPEG writes JPEG bytes for a screen.
 func (s *Store) PutJPEG(chapterID string, n int, data []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.diskMu.Lock()
+	defer s.diskMu.Unlock()
 	dir := filepath.Join(s.dir, chapterID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -97,22 +108,91 @@ func (s *Store) PutJPEG(chapterID string, n int, data []byte) error {
 func (s *Store) GetDecoded(chapterID string, n int) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mem[s.key(chapterID, n)]
+	k := s.key(chapterID, n)
+	pixels := s.mem[k]
+	if pixels != nil {
+		s.touchDecodedLocked(k)
+	}
+	return pixels
 }
 
-// PutDecoded keeps a decoded RGB565 frame (evicts oldest when over maxMem).
+// PutDecoded keeps a decoded RGB565 frame (evicts least recently used when over maxMem).
 func (s *Store) PutDecoded(chapterID string, n int, rgb565 []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := s.key(chapterID, n)
-	if _, ok := s.mem[k]; !ok {
-		s.order = append(s.order, k)
+	s.putDecodedLocked(s.key(chapterID, n), rgb565)
+}
+
+func (s *Store) touchDecodedLocked(key string) {
+	for i, k := range s.order {
+		if k == key {
+			copy(s.order[i:], s.order[i+1:])
+			s.order = s.order[:len(s.order)-1]
+			break
+		}
 	}
+	s.order = append(s.order, key)
+}
+
+func (s *Store) putDecodedLocked(k string, rgb565 []byte) {
 	s.mem[k] = rgb565
+	s.touchDecodedLocked(k)
 	for len(s.order) > s.maxMem {
 		old := s.order[0]
 		s.order = s.order[1:]
 		delete(s.mem, old)
+	}
+}
+
+// GetOrDecode shares a frame preparation between the reader and its prefetcher.
+// A reader arriving during a background decode can use that result immediately.
+func (s *Store) GetOrDecode(ctx context.Context, chapterID string, n int, decode func() ([]byte, error)) ([]byte, error) {
+	k := s.key(chapterID, n)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		if pixels := s.mem[k]; pixels != nil {
+			s.touchDecodedLocked(k)
+			s.mu.Unlock()
+			return pixels, nil
+		}
+		if pending := s.decoding[k]; pending != nil {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-pending.done:
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if errors.Is(pending.err, context.Canceled) || errors.Is(pending.err, context.DeadlineExceeded) {
+					continue
+				}
+				if pending.err == nil {
+					s.PutDecoded(chapterID, n, pending.pixels)
+				}
+				return pending.pixels, pending.err
+			}
+		}
+		pending := &decodedLoad{done: make(chan struct{})}
+		s.decoding[k] = pending
+		s.mu.Unlock()
+
+		pixels, err := decode()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			pixels, err = nil, ctxErr
+		}
+		s.mu.Lock()
+		if err == nil {
+			s.putDecodedLocked(k, pixels)
+		}
+		pending.pixels, pending.err = pixels, err
+		delete(s.decoding, k)
+		close(pending.done)
+		s.mu.Unlock()
+		return pixels, err
 	}
 }
 
