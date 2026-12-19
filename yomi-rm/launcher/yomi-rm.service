@@ -1,0 +1,14 @@
+[Unit]
+Description=Yomi Reader
+After=home.mount
+
+[Service]
+Type=simple
+Environment=HOME=/home/root
+WorkingDirectory=/home/root
+ExecStartPre=/bin/systemctl stop xochitl.service
+ExecStart=/home/root/apps/yomi-rm -no-xochitl
+ExecStopPost=-/home/root/apps/yomi-rm-launcher return-home
+ExecStopPost=-/bin/systemctl start --no-block xochitl.service
+TimeoutStartSec=20s
+TimeoutStopSec=5s

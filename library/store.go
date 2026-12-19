@@ -459,7 +459,7 @@ func boolInt(b bool) int {
 // ---------------------------------------------------------------------------
 
 // seriesCols: the first placeholder is the username used for the favorite flag.
-const seriesCols = `s.id, s.library_id, s.title, s.sort_title, s.normalized_title, s.summary, s.authors,
+const seriesCols = `s.id, s.library_id, s.title, s.alias, s.sort_title, s.normalized_title, s.summary, s.authors,
 	s.status, s.year, s.age_rating, s.age_locked, s.genres, s.tags, s.cover_rel, s.cover_locked, s.meta_locked,
 	s.source_priority, s.chapter_count, s.added_at, s.updated_at,
 	(SELECT group_concat(n, char(31)) FROM (
@@ -473,7 +473,7 @@ func scanSeries(sc interface{ Scan(...any) error }, extra ...any) (*Series, erro
 	var genres, tags, srcPrio string
 	var added, updated int64
 	var srcs sql.NullString
-	dest := []any{&se.ID, &se.LibraryID, &se.Title, &se.SortTitle, &se.NormalizedTitle, &se.Summary, &se.Authors,
+	dest := []any{&se.ID, &se.LibraryID, &se.Title, &se.Alias, &se.SortTitle, &se.NormalizedTitle, &se.Summary, &se.Authors,
 		&se.Status, &se.Year, &se.AgeRating, &locked, &genres, &tags, &se.CoverRel, &coverLocked, &metaLocked,
 		&srcPrio, &se.ChapterCount, &added, &updated, &srcs, &fav}
 	dest = append(dest, extra...)
@@ -577,10 +577,10 @@ func (s *Store) ListSeries(v Viewer, q SeriesQuery) (*SeriesPage, error) {
 	}
 	for _, tok := range strings.Fields(q.Q) {
 		like := "%" + escapeLike(tok) + "%"
-		where = append(where, `(s.title LIKE ? ESCAPE '\' OR s.normalized_title LIKE ? ESCAPE '\' OR s.authors LIKE ? ESCAPE '\'
+		where = append(where, `(s.title LIKE ? ESCAPE '\' OR s.alias LIKE ? ESCAPE '\' OR s.normalized_title LIKE ? ESCAPE '\' OR s.authors LIKE ? ESCAPE '\'
 			OR s.genres LIKE ? ESCAPE '\' OR s.tags LIKE ? ESCAPE '\'
 			OR EXISTS (SELECT 1 FROM series_locals sl WHERE sl.series_id = s.id AND sl.local_title LIKE ? ESCAPE '\'))`)
-		args = append(args, like, "%"+escapeLike(strings.ToLower(tok))+"%", like, like, like, like)
+		args = append(args, like, like, "%"+escapeLike(strings.ToLower(tok))+"%", like, like, like, like)
 	}
 	for _, t := range q.Tags {
 		t = strings.TrimSpace(t)
@@ -853,6 +853,7 @@ func (s *Store) SetSeriesAgeRating(id, rating string, locked bool) error {
 // source priority (inherit global).
 type SeriesMetaPatch struct {
 	Title          *string
+	Alias          *string
 	Summary        *string
 	Authors        *string
 	Status         *string
@@ -867,11 +868,11 @@ type SeriesMetaPatch struct {
 // UpdateSeriesMeta applies an admin metadata patch. Writing any text field
 // locks metadata against ComicInfo fills on rescan unless MetaLocked is set.
 func (s *Store) UpdateSeriesMeta(id string, p SeriesMetaPatch) error {
-	var title, summary, authors, status, genres, tags, age, srcPrio string
+	var title, alias, summary, authors, status, genres, tags, age, srcPrio string
 	var year, ageLocked, metaLocked int
-	err := s.db.QueryRow(`SELECT title, summary, authors, status, year, genres, tags, age_rating, age_locked, meta_locked, source_priority
+	err := s.db.QueryRow(`SELECT title, alias, summary, authors, status, year, genres, tags, age_rating, age_locked, meta_locked, source_priority
 		FROM series WHERE id = ?`, id).
-		Scan(&title, &summary, &authors, &status, &year, &genres, &tags, &age, &ageLocked, &metaLocked, &srcPrio)
+		Scan(&title, &alias, &summary, &authors, &status, &year, &genres, &tags, &age, &ageLocked, &metaLocked, &srcPrio)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -885,6 +886,10 @@ func (s *Store) UpdateSeriesMeta(id string, p SeriesMetaPatch) error {
 		if title == "" {
 			return fmt.Errorf("%w: title cannot be empty", ErrBadRequest)
 		}
+		touchedMeta = true
+	}
+	if p.Alias != nil {
+		alias = strings.TrimSpace(*p.Alias)
 		touchedMeta = true
 	}
 	if p.Summary != nil {
@@ -937,9 +942,9 @@ func (s *Store) UpdateSeriesMeta(id string, p SeriesMetaPatch) error {
 		}
 	}
 
-	res, err := s.db.Exec(`UPDATE series SET title = ?, sort_title = ?, summary = ?, authors = ?, status = ?, year = ?,
+	res, err := s.db.Exec(`UPDATE series SET title = ?, alias = ?, sort_title = ?, summary = ?, authors = ?, status = ?, year = ?,
 		genres = ?, tags = ?, age_rating = ?, age_locked = ?, meta_locked = ?, source_priority = ?, updated_at = ? WHERE id = ?`,
-		title, sortTitle(title), summary, authors, status, year, genres, tags, age, ageLocked, metaLocked, srcPrio, nowUnix(), id)
+		title, alias, sortTitle(title), summary, authors, status, year, genres, tags, age, ageLocked, metaLocked, srcPrio, nowUnix(), id)
 	if err != nil {
 		return err
 	}

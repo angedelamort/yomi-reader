@@ -49,20 +49,21 @@ type Source struct {
 
 // Series is a merged series (one logical title, possibly from several sources).
 type Series struct {
-	ID           string     `json:"id"`
-	LibraryID    string     `json:"libraryId"`
-	Title        string     `json:"title"`
-	SortTitle    string     `json:"sortTitle"`
-	Summary      string     `json:"summary"`
-	Authors      string     `json:"authors"`
-	Status       string     `json:"status"`
-	Year         int        `json:"year"`
-	AgeRating    string     `json:"ageRating"`
-	AgeLocked    bool       `json:"ageLocked,omitempty"`
-	Genres       []string   `json:"genres"`
-	Tags         []string   `json:"tags"`
-	CoverRel     string     `json:"-"`
-	CoverLocked  bool       `json:"coverLocked,omitempty"`
+	ID             string     `json:"id"`
+	LibraryID      string     `json:"libraryId"`
+	Title          string     `json:"title"`
+	Alias          string     `json:"alias,omitempty"` // display title override; matching alias/title merges series
+	SortTitle      string     `json:"sortTitle"`
+	Summary        string     `json:"summary"`
+	Authors        string     `json:"authors"`
+	Status         string     `json:"status"`
+	Year           int        `json:"year"`
+	AgeRating      string     `json:"ageRating"`
+	AgeLocked      bool       `json:"ageLocked,omitempty"`
+	Genres         []string   `json:"genres"`
+	Tags           []string   `json:"tags"`
+	CoverRel       string     `json:"-"`
+	CoverLocked    bool       `json:"coverLocked,omitempty"`
 	MetaLocked     bool       `json:"metaLocked,omitempty"`
 	HasCover       bool       `json:"hasCover"`
 	ChapterCount   int        `json:"chapterCount"`

@@ -198,8 +198,9 @@ type scanLocal struct {
 }
 
 type scanGroup struct {
-	norm   string
-	locals []*scanLocal
+	norm     string
+	seriesID string
+	locals   []*scanLocal
 }
 
 // skipName filters hidden/system entries.
@@ -312,9 +313,13 @@ func (sc *Scanner) run(lib *Library, st *ScanStatus) error {
 			seenLocals[lp] = true
 		}
 	}
+	folded, err := sc.foldScanGroups(lib.ID, groups)
+	if err != nil {
+		return err
+	}
 	sc.mutate(st, func(s *ScanStatus) {
 		s.Sources = len(foundSources)
-		s.SeriesTotal = len(groups)
+		s.SeriesTotal = len(folded)
 		s.Phase = "scanning"
 	})
 
@@ -322,12 +327,6 @@ func (sc *Scanner) run(lib *Library, st *ScanStatus) error {
 	if safe && len(foundSources) > 0 {
 		sc.removeMissingSources(lib.ID, foundSources)
 	}
-
-	keys := make([]string, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 
 	work := make(chan *scanGroup)
 	var wg sync.WaitGroup
@@ -344,8 +343,8 @@ func (sc *Scanner) run(lib *Library, st *ScanStatus) error {
 			}
 		}()
 	}
-	for _, k := range keys {
-		work <- groups[k]
+	for _, g := range folded {
+		work <- g
 	}
 	close(work)
 	wg.Wait()
@@ -354,11 +353,82 @@ func (sc *Scanner) run(lib *Library, st *ScanStatus) error {
 	}
 
 	// Cleanup of series/locals that no longer exist on disk.
-	if safe && len(groups) > 0 {
+	if safe && len(folded) > 0 {
 		sc.mutate(st, func(s *ScanStatus) { s.Phase = "cleanup" })
 		sc.cleanup(lib.ID, seenLocals, st)
 	}
 	return nil
+}
+
+// foldScanGroups joins folder groups that resolve to the same series through a
+// display alias or a previously merged folder title.
+func (sc *Scanner) foldScanGroups(libraryID string, groups map[string]*scanGroup) ([]*scanGroup, error) {
+	keys, err := sc.store.MergeKeyMap(libraryID)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := sc.store.LocalPathOwners(libraryID)
+	if err != nil {
+		return nil, err
+	}
+	norms, err := sc.store.SeriesNorms(libraryID)
+	if err != nil {
+		return nil, err
+	}
+	byNorm := map[string]string{}
+	for id, norm := range norms {
+		byNorm[norm] = id
+	}
+
+	folded := map[string]*scanGroup{}
+	var order []string
+	normsSorted := make([]string, 0, len(groups))
+	for k := range groups {
+		normsSorted = append(normsSorted, k)
+	}
+	sort.Strings(normsSorted)
+
+	for _, norm := range normsSorted {
+		g := groups[norm]
+		sid := keys[norm]
+		if sid == "" {
+			sid = byNorm[norm]
+		}
+		if sid == "" {
+			for _, loc := range g.locals {
+				if owner := owners[loc.path]; owner != "" {
+					sid = owner
+					break
+				}
+			}
+		}
+		if sid != "" {
+			if _, ok := norms[sid]; !ok {
+				sid = ""
+			}
+		}
+		fold := "n:" + norm
+		if sid != "" {
+			fold = "s:" + sid
+		}
+		dst := folded[fold]
+		if dst == nil {
+			dst = &scanGroup{norm: norm, seriesID: sid}
+			if sid != "" {
+				if canon := norms[sid]; canon != "" {
+					dst.norm = canon
+				}
+			}
+			folded[fold] = dst
+			order = append(order, fold)
+		}
+		dst.locals = append(dst.locals, g.locals...)
+	}
+	out := make([]*scanGroup, 0, len(order))
+	for _, k := range order {
+		out = append(out, folded[k])
+	}
+	return out, nil
 }
 
 func (sc *Scanner) removeMissingSources(libraryID string, found map[string]bool) {
@@ -584,9 +654,27 @@ func (sc *Scanner) processGroup(lib *Library, g *scanGroup, st *ScanStatus) erro
 		year                                        int
 		isNew                                       bool
 	)
-	err := db.QueryRow(`SELECT id, age_locked, age_rating, summary, authors, status, year, genres, tags, cover_rel, cover_locked, meta_locked
-		FROM series WHERE library_id = ? AND normalized_title = ?`, lib.ID, g.norm).
-		Scan(&seriesID, &locked, &oldRating, &summary, &authors, &status, &year, &genres, &tags, &coverRel, &coverLocked, &metaLocked)
+	lookupID := g.seriesID
+	if lookupID == "" {
+		if id, err := sc.store.SeriesIDForKey(lib.ID, g.norm); err != nil {
+			return err
+		} else {
+			lookupID = id
+		}
+	}
+	var err error
+	if lookupID != "" {
+		err = db.QueryRow(`SELECT id, age_locked, age_rating, summary, authors, status, year, genres, tags, cover_rel, cover_locked, meta_locked
+			FROM series WHERE library_id = ? AND id = ?`, lib.ID, lookupID).
+			Scan(&seriesID, &locked, &oldRating, &summary, &authors, &status, &year, &genres, &tags, &coverRel, &coverLocked, &metaLocked)
+	} else {
+		err = sql.ErrNoRows
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		err = db.QueryRow(`SELECT id, age_locked, age_rating, summary, authors, status, year, genres, tags, cover_rel, cover_locked, meta_locked
+			FROM series WHERE library_id = ? AND normalized_title = ?`, lib.ID, g.norm).
+			Scan(&seriesID, &locked, &oldRating, &summary, &authors, &status, &year, &genres, &tags, &coverRel, &coverLocked, &metaLocked)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		isNew = true
 		seriesID = newID()
@@ -733,6 +821,14 @@ func (sc *Scanner) processGroup(lib *Library, g *scanGroup, st *ScanStatus) erro
 			local_title = excluded.local_title`, newID(), seriesID, loc.source.id, loc.name, loc.path); err != nil {
 			return fmt.Errorf("upsert local: %w", err)
 		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO series_merge_keys(library_id, key_norm, series_id) VALUES(?,?,?)`,
+			lib.ID, normalizeTitle(loc.name), seriesID); err != nil {
+			return fmt.Errorf("merge key: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO series_merge_keys(library_id, key_norm, series_id) VALUES(?,?,?)`,
+		lib.ID, g.norm, seriesID); err != nil {
+		return fmt.Errorf("merge key: %w", err)
 	}
 	// Locals of this series that vanished from disk.
 	if rows, err := tx.Query(`SELECT id, fs_path FROM series_locals WHERE series_id = ?`, seriesID); err == nil {

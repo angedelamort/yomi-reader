@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"yomi-reader/yomirm/api"
 	"yomi-reader/yomirm/cache"
@@ -162,6 +164,46 @@ func (f *testFramebuffer) DrawImage(_ image.Image, _ uint32, _ bool) error {
 }
 func (f *testFramebuffer) Clear() error { return nil }
 func (f *testFramebuffer) Close() error { return nil }
+
+type exitTestInput struct{ events chan input.Event }
+
+func (i exitTestInput) Events(context.Context) <-chan input.Event { return i.events }
+func (i exitTestInput) Close() error                              { return nil }
+
+func TestExitButtonClosesApp(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]api.Series{})
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name, serverURL string
+		exit            input.Event
+	}{
+		{"library", server.URL, input.Event{Kind: input.Tap, X: 150, Y: 70}},
+		{"settings", "", input.Event{Kind: input.Tap, X: 100, Y: settingsTop + int(fieldExit)*settingsRowH + settingsRowH/2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.ServerURL = tc.serverURL
+			client, err := api.New(tc.serverURL, "", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := cache.New(t.TempDir(), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := exitTestInput{events: make(chan input.Event, 1)}
+			in.events <- tc.exit
+			a := New(cfg, filepath.Join(t.TempDir(), "config.json"), client, store, &testFramebuffer{}, in)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := a.Run(ctx); err != nil {
+				t.Fatalf("tapping Exit should end the event loop: %v", err)
+			}
+		})
+	}
+}
 
 func TestLibraryNavigationAndReaderActions(t *testing.T) {
 	var series []api.Series

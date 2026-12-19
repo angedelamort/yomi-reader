@@ -295,15 +295,17 @@ func (h *Handler) AdminListJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSONOK(w, jobs)
 }
 
-// AdminUpdateSeries patches series metadata (title, summary, authors, status,
+// AdminUpdateSeries patches series metadata (title, alias, summary, authors, status,
 // year, genres, tags, age rating, source priority). Writing text fields locks
 // them against ComicInfo fills on rescan. Send "ageRating":"auto" to unlock age
 // detection; "metaLocked":false to allow rescans to fill empty fields again.
 // "sourcePriority":[] clears the per-series override (inherit global default).
+// A title or alias that matches another series in the same library merges them.
 func (h *Handler) AdminUpdateSeries(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var in struct {
 		Title          *string   `json:"title"`
+		Alias          *string   `json:"alias"`
 		Summary        *string   `json:"summary"`
 		Authors        *string   `json:"authors"`
 		Status         *string   `json:"status"`
@@ -317,14 +319,30 @@ func (h *Handler) AdminUpdateSeries(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.Title == nil && in.Summary == nil && in.Authors == nil && in.Status == nil &&
+	if in.Title == nil && in.Alias == nil && in.Summary == nil && in.Authors == nil && in.Status == nil &&
 		in.Year == nil && in.Genres == nil && in.Tags == nil && in.AgeRating == nil &&
 		in.MetaLocked == nil && in.SourcePriority == nil {
 		writeErr(w, http.StatusBadRequest, "no fields to update")
 		return
 	}
+	identityChange := in.Title != nil || in.Alias != nil
+	if identityChange && h.scanner != nil {
+		libID, err := h.store.SeriesLibraryID(id)
+		if errors.Is(err, ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "series not found")
+			return
+		}
+		if err != nil {
+			h.internalErr(w, err)
+			return
+		}
+		if h.scanner.IsRunning(libID) {
+			writeErr(w, http.StatusConflict, "a scan is running for this library")
+			return
+		}
+	}
 	err := h.store.UpdateSeriesMeta(id, SeriesMetaPatch{
-		Title: in.Title, Summary: in.Summary, Authors: in.Authors, Status: in.Status,
+		Title: in.Title, Alias: in.Alias, Summary: in.Summary, Authors: in.Authors, Status: in.Status,
 		Year: in.Year, Genres: in.Genres, Tags: in.Tags, AgeRating: in.AgeRating,
 		MetaLocked: in.MetaLocked, SourcePriority: in.SourcePriority,
 	})
@@ -344,7 +362,32 @@ func (h *Handler) AdminUpdateSeries(w http.ResponseWriter, r *http.Request) {
 		h.internalErr(w, err)
 		return
 	}
-	writeJSONOK(w, map[string]bool{"ok": true})
+	finalID := id
+	merged := false
+	if identityChange {
+		finalID, err = h.store.ApplySeriesIdentity(id)
+		if errors.Is(err, ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "series not found")
+			return
+		}
+		if errors.Is(err, ErrBadRequest) {
+			msg := err.Error()
+			if i := strings.Index(msg, ": "); i >= 0 {
+				msg = msg[i+2:]
+			}
+			writeErr(w, http.StatusBadRequest, msg)
+			return
+		}
+		if err != nil {
+			h.internalErr(w, err)
+			return
+		}
+		merged = finalID != id
+		if merged && h.covers != nil {
+			h.covers.Remove(id)
+		}
+	}
+	writeJSONOK(w, map[string]any{"ok": true, "id": finalID, "merged": merged})
 }
 
 // AdminSetSeriesCover overrides a series cover. Accepts either:
@@ -672,10 +715,10 @@ func (h *Handler) AdminGetSettings(w http.ResponseWriter, r *http.Request) {
 // (no rescan needed).
 func (h *Handler) AdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		SourcePriority        *string `json:"source_priority"`
-		AutoScanHours         *int    `json:"auto_scan_hours"`
-		DefaultReaderMode     *string `json:"default_reader_mode"`
-		RandomRefreshMinutes  *int    `json:"random_refresh_minutes"`
+		SourcePriority       *string `json:"source_priority"`
+		AutoScanHours        *int    `json:"auto_scan_hours"`
+		DefaultReaderMode    *string `json:"default_reader_mode"`
+		RandomRefreshMinutes *int    `json:"random_refresh_minutes"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return

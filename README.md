@@ -11,6 +11,7 @@ sources/series/chapters and read. Self-hosted in Go (no CGO); the library stays 
   a full catalog with optional age filters.
 * **Multi-source merge** — same title across Suwayomi-style source folders becomes one series;
   chapters merge by number with source priority and official/unofficial edition picking.
+  Admins can set a display title / alias so differently named folders merge without renaming them.
 * **Per-user limits** — age caps (`E`/`T`/`M`/`X`) and library ACL, enforced server-side.
 * **Webtoon-first reader** — vertical scroll with scroll-position resume, plus LTR/RTL/vertical
   modes, per-series mode, PDF embed, and alternate source/edition in the reader.
@@ -96,6 +97,7 @@ Mount `/data` (read-write) and `/manga` (library, read-only). Set `PUID`/`PGID` 
 If `<root>/mangas` is missing, `<root>` itself is used.
 
 * Series with the same normalized title across sources are merged into one.
+* An admin display title / alias is kept across rescans. If it matches another series in the same library, the two series merge and their chapters are combined. Folder names on disk are left unchanged.
 * Chapter numbers are parsed from filenames (`Chapter 11.5`, `Ch.006`, `Vol.6 Ch.238`, `#001`, …).
 * `ComicInfo.xml` fills empty metadata; age ratings (`E`/`T`/`M`/`X`) come from ComicInfo, genres, or source name.
 * Best source wins per chapter number (admin / per-series source priority); editions like `official_` /

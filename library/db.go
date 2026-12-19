@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS series (
   title            TEXT NOT NULL,
   sort_title       TEXT NOT NULL DEFAULT '',
   normalized_title TEXT NOT NULL,
+  alias            TEXT NOT NULL DEFAULT '', -- display title / merge alias; empty = use title
   summary          TEXT NOT NULL DEFAULT '',
   authors          TEXT NOT NULL DEFAULT '',
   status           TEXT NOT NULL DEFAULT '',
@@ -76,6 +77,15 @@ CREATE INDEX IF NOT EXISTS idx_series_library ON series(library_id);
 CREATE INDEX IF NOT EXISTS idx_series_sort    ON series(sort_title);
 CREATE INDEX IF NOT EXISTS idx_series_added   ON series(added_at);
 CREATE INDEX IF NOT EXISTS idx_series_updated ON series(updated_at);
+
+-- Folder titles and display aliases that resolve to a series across rescans.
+CREATE TABLE IF NOT EXISTS series_merge_keys (
+  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+  key_norm   TEXT NOT NULL,
+  series_id  TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  PRIMARY KEY (library_id, key_norm)
+);
+CREATE INDEX IF NOT EXISTS idx_merge_keys_series ON series_merge_keys(series_id);
 
 -- Physical folder per source for a merged series.
 CREATE TABLE IF NOT EXISTS series_locals (
@@ -199,7 +209,13 @@ func migrate(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "series", "meta_locked", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	return addColumnIfMissing(db, "series", "source_priority", "TEXT NOT NULL DEFAULT ''")
+	if err := addColumnIfMissing(db, "series", "source_priority", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "series", "alias", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	return backfillMergeKeys(db)
 }
 
 func addColumnIfMissing(db *sql.DB, table, column, decl string) error {

@@ -1,0 +1,12 @@
+[Unit]
+Description=Yomi Reader Home-button launcher
+After=home.mount xochitl.service
+
+[Service]
+Type=simple
+ExecStart=/home/root/apps/yomi-rm-launcher
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -73,6 +74,8 @@ const (
 	chapterPageSize = 30
 )
 
+var errExit = errors.New("exit requested")
+
 // New wires UI dependencies. cfgPath is where Save writes Settings.
 func New(cfg *config.Config, cfgPath string, client *api.Client, c *cache.Store, device fb.Device, in input.Device) *App {
 	w, h := device.Size()
@@ -104,6 +107,9 @@ func (a *App) Run(ctx context.Context) error {
 				return nil
 			}
 			if err := a.handle(e); err != nil {
+				if errors.Is(err, errExit) {
+					return nil
+				}
 				log.Printf("ui: %v", err)
 				a.showError(err)
 			}
@@ -180,6 +186,8 @@ func (a *App) handleSeries(e input.Event) error {
 		layout := a.homeLayout()
 		p := eventPoint(e)
 		switch {
+		case p.In(layout.exit):
+			return errExit
 		case p.In(layout.settings):
 			a.openSettings("")
 		case p.In(layout.footer.prev):

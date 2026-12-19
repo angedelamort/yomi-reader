@@ -102,6 +102,7 @@ func grid(bounds image.Rectangle, cols, rows, gap int) []image.Rectangle {
 }
 
 type homeLayout struct {
+	exit     image.Rectangle
 	settings image.Rectangle
 	tabs     []image.Rectangle
 	cards    []image.Rectangle
@@ -110,6 +111,7 @@ type homeLayout struct {
 
 func (a *App) homeLayout() homeLayout {
 	return homeLayout{
+		exit:     image.Rect(60, 35, 242, 110),
 		settings: image.Rect(a.w-242, 35, a.w-60, 110),
 		tabs:     grid(image.Rect(60, 153, a.w-60, 225), len(homeTabs), 1, 16),
 		cards:    grid(image.Rect(58, 242, a.w-58, a.h-142), 3, 3, 20),
@@ -395,7 +397,8 @@ func fitImageRect(dst, src image.Rectangle) image.Rectangle {
 func (a *App) drawSeries() {
 	layout := a.homeLayout()
 	img := newCanvas(a.w, a.h)
-	uiText(img, image.Rect(60, 16, a.w-60, 127), "Yomi Remarkable", 64, true, colBlack, true, 1)
+	uiText(img, image.Rect(layout.exit.Max.X+16, 16, layout.settings.Min.X-16, 127), "Yomi Remarkable", 64, true, colBlack, true, 1)
+	button(img, layout.exit, "Exit", "", false, true)
 	button(img, layout.settings, "Settings", "", false, true)
 	fillRect(img, image.Rect(60, 136, a.w-60, 138), colLine)
 	for i, tab := range homeTabs {

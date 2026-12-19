@@ -971,6 +971,8 @@
 
     /* ---- metadata ---- */
     var titleIn = h('input', { type: 'text', required: true, value: series.title || '', autocomplete: 'off' });
+    var aliasIn = h('input', { type: 'text', value: series.alias || '', autocomplete: 'off',
+      placeholder: t('display_title_ph') });
     var authorsIn = h('input', { type: 'text', value: series.authors || '', autocomplete: 'off' });
     var statusKnown = ['Ongoing', 'Completed', 'Hiatus', 'Cancelled'];
     var statusCur = series.status || '';
@@ -997,6 +999,7 @@
       err.hidden = true;
       var body = {
         title: titleIn.value.trim(),
+        alias: aliasIn.value.trim(),
         authors: authorsIn.value.trim(),
         status: statusIn.value,
         year: yearIn.value === '' ? 0 : parseInt(yearIn.value, 10) || 0,
@@ -1009,8 +1012,9 @@
       if (!body.title) { err.textContent = t('title_required'); err.hidden = false; return; }
       try {
         await commitPendingCover();
-        await api('/api/admin/series/' + enc(series.id), { method: 'PUT', json: body });
-        toast(t('saved'));
+        var saved = await api('/api/admin/series/' + enc(series.id), { method: 'PUT', json: body });
+        if (saved && saved.id) series.id = saved.id;
+        toast(saved && saved.merged ? t('series_merged') : t('saved'));
         dlg.close();
         await reloadSeries();
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
@@ -1315,6 +1319,7 @@
       }
       fill(panel,
         field(t('series_title'), titleIn),
+        field(t('display_title'), aliasIn, t('display_title_hint')),
         field(t('authors'), authorsIn),
         h('div', { class: 'meta-grid' },
           field(t('status'), statusIn),

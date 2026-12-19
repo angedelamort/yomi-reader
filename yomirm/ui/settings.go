@@ -18,6 +18,7 @@ const (
 	fieldPass
 	fieldSave
 	fieldBack
+	fieldExit
 	settingsFieldCount
 )
 
@@ -90,6 +91,8 @@ func (a *App) activateSettings() error {
 		return a.saveAndConnect()
 	case fieldBack:
 		return a.leaveSettings(false)
+	case fieldExit:
+		return errExit
 	}
 	return nil
 }
@@ -153,6 +156,7 @@ func (a *App) drawSettings() {
 		{"Password", maskSecret(a.cfg.Password)},
 		{"Save & connect", ""},
 		{"Back", ""},
+		{"Exit Yomi", ""},
 	}
 	for i, row := range rows {
 		y0 := settingsTop + i*settingsRowH

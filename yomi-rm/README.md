@@ -97,6 +97,24 @@ Use your PC’s LAN IP (or `http://10.11.99.4:8098` over USB). First launch with
 
 ## Run on device
 
+### Home-button launcher (reMarkable 1)
+
+Install the two systemd units and the launcher binary to open Yomi without SSH.
+From the repository root:
+
+```bash
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/yomi-rm-launcher ./cmd/yomi-rm-launcher
+scp dist/yomi-rm-launcher root@10.11.99.1:/home/root/apps/yomi-rm-launcher
+scp yomi-rm/launcher/*.service root@10.11.99.1:/etc/systemd/system/
+ssh root@10.11.99.1 'chmod +x /home/root/apps/yomi-rm-launcher && systemctl daemon-reload && systemctl enable --now yomi-rm-launcher.service'
+```
+
+Hold the middle Home button for three seconds and release to start Yomi. Tap Exit in the Library or Exit Yomi in Settings to return to the normal reMarkable interface. Holding Home again also exits, including when Yomi is unresponsive. A short Home press still navigates within the active app. Yomi's service restores the stock interface even if the reader crashes.
+
+To launch from My Files, create a dedicated Yomi Reader document and put its full `.metadata` path (under `/home/root/.local/share/remarkable/xochitl/`) in `/home/root/.config/yomi-rm/launcher-notebook`. Restart `yomi-rm-launcher.service`. The launcher detects when that exact document is opened in the stock reader. Exit returns to My Files so the same shortcut can be opened again.
+
+### SSH launch
+
 USB SSH (`ssh root@10.11.99.1`), then:
 
 ```sh
