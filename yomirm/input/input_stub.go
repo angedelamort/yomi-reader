@@ -44,6 +44,8 @@ func (d *stubDevice) Events(ctx context.Context) <-chan Event {
 				e = Event{Kind: KeyRight}
 			case line == "h" || line == "home" || line == "b" || line == "back":
 				e = Event{Kind: KeyHome}
+			case line == "power":
+				e = Event{Kind: KeyPower}
 			case line == "o" || line == "enter" || line == "ok" || line == "":
 				e = Event{Kind: Confirm}
 			case line == "s" || line == "settings":

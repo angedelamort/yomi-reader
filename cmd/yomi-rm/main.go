@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"yomi-reader/yomirm/api"
 	"yomi-reader/yomirm/cache"
@@ -35,67 +36,81 @@ func main() {
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
-	restored := false
-	restore := func() {
-		if restored || *noXochitl {
-			return
-		}
-		restored = true
-		if err := exec.Command("systemctl", "start", "xochitl").Run(); err != nil {
-			log.Printf("warning: could not restart xochitl: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, *cfgPath, *fbPath, *testPattern, *noXochitl); err != nil && err != context.Canceled {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, cfgPath, fbPath string, testPattern, noXochitl bool) error {
+	if !noXochitl {
+		// Register the handoff before stopping the stock interface. All error
+		// paths unwind the reader's input and framebuffer before restoring it.
+		defer func() {
+			// Deliberate UI switches must not exhaust the stock service's
+			// start limit and trigger the firmware's failure handler.
+			if err := controlXochitl(context.Background(), "reset-failed"); err != nil {
+				log.Printf("reset xochitl start counter: %v", err)
+			}
+			if err := controlXochitl(context.Background(), "start"); err != nil {
+				log.Printf("restore xochitl: %v", err)
+			}
+		}()
+		if err := controlXochitl(ctx, "stop"); err != nil {
+			return fmt.Errorf("stop xochitl: %w", err)
 		}
 	}
-	defer restore()
 
-	if !*noXochitl {
-		if err := exec.Command("systemctl", "stop", "xochitl").Run(); err != nil {
-			log.Printf("warning: could not stop xochitl (continuing): %v", err)
-		}
-	}
-
-	device, err := fb.Open(*fbPath)
+	device, err := fb.Open(fbPath)
 	if err != nil {
-		log.Fatalf("framebuffer: %v", err)
+		return fmt.Errorf("framebuffer: %w", err)
 	}
-	defer device.Close()
+	defer func() {
+		if err := device.Close(); err != nil {
+			log.Printf("close framebuffer: %v", err)
+		}
+	}()
 
-	if *testPattern {
+	if testPattern {
 		if err := drawTestPattern(device); err != nil {
-			log.Fatalf("test pattern: %v", err)
+			return fmt.Errorf("test pattern: %w", err)
 		}
 		fmt.Println("test pattern drawn")
-		return
+		return nil
 	}
 
-	cfg, resolvedPath, err := config.LoadOrCreate(*cfgPath)
+	cfg, resolvedPath, err := config.LoadOrCreate(cfgPath)
 	if err != nil {
-		log.Fatalf("config: %v", err)
+		return fmt.Errorf("config: %w", err)
 	}
 
 	client, err := api.New(cfg.ServerURL, cfg.ProxyURL, cfg.Username, cfg.Password)
 	if err != nil {
-		log.Fatalf("api client: %v", err)
+		return fmt.Errorf("api client: %w", err)
 	}
 
 	store, err := cache.New(config.CacheDir(), 200<<20)
 	if err != nil {
-		log.Fatalf("cache: %v", err)
+		return fmt.Errorf("cache: %w", err)
 	}
 
 	w, h := device.Size()
 	inDev, err := input.Open(w, h)
 	if err != nil {
-		log.Fatalf("input: %v", err)
+		return fmt.Errorf("input: %w", err)
 	}
 	defer inDev.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	app := ui.New(cfg, resolvedPath, client, store, device, inDev)
-	if err := app.Run(ctx); err != nil && err != context.Canceled {
-		log.Printf("exit: %v", err)
-	}
+	return app.Run(ctx)
+}
+
+func controlXochitl(ctx context.Context, action string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	log.Printf("%s xochitl", action)
+	return exec.CommandContext(ctx, "systemctl", action, "xochitl.service").Run()
 }
 
 func drawTestPattern(device fb.Device) error {
@@ -117,7 +132,7 @@ func drawTestPattern(device fb.Device) error {
 	// Checker in the center for sharpness check.
 	for y := h/2 - 40; y < h/2+40; y++ {
 		for x := w/2 - 40; x < w/2+40; x++ {
-			on := ((x / 8) + (y / 8))%2 == 0
+			on := ((x/8)+(y/8))%2 == 0
 			var pix uint16
 			if on {
 				pix = 0x0000

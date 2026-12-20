@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/image/math/fixed"
 
 	"yomi-reader/yomirm/api"
+	"yomi-reader/yomirm/config"
 	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
 )
@@ -146,24 +148,30 @@ func (a *App) seriesLayout() seriesLayout {
 
 type readerMenuLayout struct {
 	back, title, close, page, fit, rotate, slider, prev, next image.Rectangle
+	contrastMinus, contrastLabel, contrastPlus                image.Rectangle
 	modes                                                     []image.Rectangle
 }
 
+const readerMenuHeight = 420
+
 func (a *App) readerMenuLayout() readerMenuLayout {
 	w, h := a.readerSize()
-	bottom := h - 350
+	bottom := h - readerMenuHeight
 	options := grid(image.Rect(40, bottom+7, w-40, bottom+61), 3, 1, 14)
 	return readerMenuLayout{
-		back:   image.Rect(40, 26, 270, 106),
-		title:  image.Rect(290, 14, w-185, 120),
-		close:  image.Rect(w-165, 26, w-40, 106),
-		page:   options[0],
-		fit:    options[1],
-		rotate: options[2],
-		slider: image.Rect(80, bottom+65, w-80, bottom+115),
-		prev:   image.Rect(40, bottom+130, w/2-10, bottom+207),
-		next:   image.Rect(w/2+10, bottom+130, w-40, bottom+207),
-		modes:  grid(image.Rect(40, bottom+224, w-40, h-18), len(readingModes), 1, 14),
+		back:          image.Rect(40, 26, 270, 106),
+		title:         image.Rect(290, 14, w-185, 120),
+		close:         image.Rect(w-165, 26, w-40, 106),
+		page:          options[0],
+		fit:           options[1],
+		rotate:        options[2],
+		contrastMinus: image.Rect(40, bottom+70, 240, bottom+130),
+		contrastLabel: image.Rect(250, bottom+70, w-250, bottom+130),
+		contrastPlus:  image.Rect(w-240, bottom+70, w-40, bottom+130),
+		slider:        image.Rect(80, bottom+135, w-80, bottom+185),
+		prev:          image.Rect(40, bottom+200, w/2-10, bottom+277),
+		next:          image.Rect(w/2+10, bottom+200, w-40, bottom+277),
+		modes:         grid(image.Rect(40, bottom+294, w-40, h-18), len(readingModes), 1, 14),
 	}
 }
 
@@ -348,7 +356,49 @@ func drawModes(img *image.Gray, rects []image.Rectangle, selected string) {
 }
 
 func (a *App) drawFrame(img *image.Gray, full bool) error {
-	return a.fb.DrawRGB565(fb.GrayToRGB565(img.Pix, a.w, a.h), fb.WaveformGC16, full)
+	return a.drawPixels(fb.GrayToRGB565(img.Pix, a.w, a.h), full)
+}
+
+func (a *App) drawPixels(pixels []byte, full bool) error {
+	if err := a.ctx.Err(); err != nil {
+		return err
+	}
+	return a.framebufferResult(a.fb.DrawRGB565(pixels, fb.WaveformGC16, full))
+}
+
+func (a *App) drawRegion(rect image.Rectangle, pixels []byte, waveform uint32) error {
+	if err := a.ctx.Err(); err != nil {
+		return err
+	}
+	return a.framebufferResult(a.fb.DrawRegionRGB565(rect, pixels, waveform))
+}
+
+func (a *App) framebufferResult(err error) error {
+	if err != nil {
+		log.Printf("framebuffer update: %v", err)
+		if a.cancel != nil {
+			a.cancel()
+		}
+	}
+	return err
+}
+
+// Show feedback over the current screen before potentially expensive chapter
+// preparation. Keep the refresh small and respect the current page orientation.
+func (a *App) drawLoading(title, detail string) error {
+	const w, h = 640, 192
+	img := newCanvas(w, h)
+	outline(img, img.Bounds(), 4, colBlack)
+	uiText(img, image.Rect(24, 18, w-24, 96), title, 42, true, colBlack, true, 1)
+	uiText(img, image.Rect(24, 104, w-24, h-16), detail, 30, false, colDark, true, 1)
+	pixels := fb.GrayToRGB565(img.Pix, w, h)
+	width, height := w, h
+	if a.view == viewReader && a.info.IsLandscape(a.screen) {
+		pixels = rotateRGB565Clockwise(pixels, w, h)
+		width, height = h, w
+	}
+	x, y := (a.w-width)/16*8, (a.h-height)/16*8
+	return a.drawRegion(image.Rect(x, y, x+width, y+height), pixels, fb.WaveformGC16)
 }
 
 func (a *App) loadCover(ctx context.Context, seriesID string) image.Image {
@@ -408,7 +458,7 @@ func (a *App) drawSeries() {
 	start := a.homePage * homePageSize
 	end := min(start+homePageSize, len(a.series))
 	covers := make([]image.Image, end-start)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
 	for i := range covers {
@@ -454,7 +504,7 @@ func (a *App) drawChapters() {
 	img := newCanvas(a.w, a.h)
 	button(img, layout.back, "Library", "", false, true)
 	se := a.series[a.selSerie]
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
 	drawCover(img, layout.cover, a.loadCover(ctx, se.ID))
 	uiText(img, layout.title, se.Title, 52, true, colBlack, false, 2)
@@ -508,18 +558,22 @@ func (a *App) toggleReaderMenu() error {
 	if err != nil {
 		return err
 	}
-	landscape := a.info.IsLandscape(a.screen)
 	if a.menu {
 		a.menu = false
-		return a.fb.DrawRGB565(pixels, fb.WaveformGC16, true)
+		return a.drawPixels(pixels, true)
 	}
+	return a.drawReaderMenu(pixels)
+}
+
+func (a *App) drawReaderMenu(pixels []byte) error {
+	landscape := a.info.IsLandscape(a.screen)
 	w, h := a.readerSize()
 	img := a.readerMenuCanvas(pixels)
 	layout := a.readerMenuLayout()
 	fillRect(img, image.Rect(0, 0, w, 137), colWhite)
 	fillRect(img, image.Rect(0, 135, w, 138), colBlack)
-	fillRect(img, image.Rect(0, h-350, w, h), colWhite)
-	fillRect(img, image.Rect(0, h-350, w, h-347), colBlack)
+	fillRect(img, image.Rect(0, h-readerMenuHeight, w, h), colWhite)
+	fillRect(img, image.Rect(0, h-readerMenuHeight, w, h-readerMenuHeight+3), colBlack)
 	button(img, layout.back, "Series", "", false, true)
 	button(img, layout.close, "Close", "", false, true)
 	uiText(img, image.Rect(layout.title.Min.X, layout.title.Min.Y, layout.title.Max.X, 76), a.series[a.selSerie].Title, 36, true, colBlack, true, 1)
@@ -544,6 +598,13 @@ func (a *App) toggleReaderMenu() error {
 		rotateLabel = "Auto-rotate on"
 	}
 	button(img, layout.rotate, rotateLabel, "", a.cfg.AutoRotateSpreads, true)
+	label := "Contrast: Normal"
+	if a.cfg.Contrast != 0 {
+		label = fmt.Sprintf("Contrast %+d", a.cfg.Contrast)
+	}
+	button(img, layout.contrastMinus, "-", "", false, a.cfg.Contrast > config.ContrastMin)
+	uiText(img, layout.contrastLabel, label, 34, true, colBlack, true, 1)
+	button(img, layout.contrastPlus, "+", "", false, a.cfg.Contrast < config.ContrastMax)
 	r := layout.slider
 	y := (r.Min.Y + r.Max.Y) / 2
 	fillRect(img, image.Rect(r.Min.X+12, y-3, r.Max.X-12, y+3), colLine)
@@ -579,6 +640,10 @@ func (a *App) handleReaderMenu(p image.Point) error {
 		options := a.screenLayout(a.mode)
 		options.AutoRotate = !options.AutoRotate
 		return a.changeReaderLayout(options)
+	case p.In(layout.contrastMinus):
+		return a.changeContrast(-1)
+	case p.In(layout.contrastPlus):
+		return a.changeContrast(1)
 	case p.In(layout.prev):
 		if a.selChap > 0 {
 			return a.openReaderAt(a.selChap-1, -1)
@@ -597,7 +662,7 @@ func (a *App) handleReaderMenu(p image.Point) error {
 				return a.changeReaderLayout(a.screenLayout(readingModes[i].id))
 			}
 		}
-		if p.Y >= 138 && p.Y < h-350 {
+		if p.Y >= 138 && p.Y < h-readerMenuHeight {
 			return a.toggleReaderMenu()
 		}
 	}

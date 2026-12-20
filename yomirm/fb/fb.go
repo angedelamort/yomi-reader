@@ -23,6 +23,9 @@ type Device interface {
 	// DrawRGB565 copies little-endian RGB565 pixels (len = w*h*2) to the panel
 	// and refreshes. full forces a FULL update; waveform selects the waveform.
 	DrawRGB565(pixels []byte, waveform uint32, full bool) error
+	// DrawRegionRGB565 updates a rectangular area using tightly packed
+	// RGB565 pixels for that rectangle and a partial e-ink refresh.
+	DrawRegionRGB565(rect image.Rectangle, pixels []byte, waveform uint32) error
 	// DrawImage converts img to RGB565, draws, and refreshes.
 	DrawImage(img image.Image, waveform uint32, full bool) error
 	// Clear fills white and does a FULL GC16 refresh.

@@ -10,8 +10,9 @@ const (
 	KeyLeft Kind = iota
 	KeyRight
 	KeyHome
-	Tap     // Touch / stylus tap with X,Y in screen coordinates
-	Confirm // Explicit open/select (host stub "o"/Enter; optional future chord)
+	Tap      // Touch / stylus tap with X,Y in screen coordinates
+	Confirm  // Explicit open/select (host stub "o"/Enter; optional future chord)
+	KeyPower // Power button released; return control to the stock interface
 )
 
 // Event is a normalized tablet input.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -25,7 +26,7 @@ func TestListSeriesAcrossServerPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	series, err := client.ListSeries("browse")
+	series, err := client.ListSeries(context.Background(), "browse")
 	if err != nil {
 		t.Fatal(err)
 	}

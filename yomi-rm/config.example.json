@@ -6,5 +6,6 @@
   "full_refresh_every": 6,
   "invert_buttons": false,
   "fit_whole_page": false,
-  "auto_rotate_spreads": false
+  "auto_rotate_spreads": false,
+  "contrast": 0
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ const (
 	keyHome  = 102
 	keyLeft  = 105
 	keyRight = 106
+	keyPower = 116
 
 	absMTPosX       = 0x35
 	absMTPosY       = 0x36
@@ -50,6 +52,7 @@ type inputAbsinfo struct {
 type linuxDevice struct {
 	files  []*os.File
 	out    chan Event
+	ctx    context.Context
 	cancel context.CancelFunc
 }
 
@@ -72,10 +75,11 @@ func Open(screenW, screenH int) (Device, error) {
 
 	d := &linuxDevice{out: make(chan Event, 32)}
 	ctx, cancel := context.WithCancel(context.Background())
+	d.ctx = ctx
 	d.cancel = cancel
 
 	for _, p := range paths {
-		f, err := os.Open(p)
+		f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NONBLOCK, 0)
 		if err != nil {
 			d.Close()
 			return nil, err
@@ -103,6 +107,8 @@ func (d *linuxDevice) Events(ctx context.Context) <-chan Event {
 			select {
 			case <-ctx.Done():
 				return
+			case <-d.ctx.Done():
+				return
 			case e, ok := <-d.out:
 				if !ok {
 					return
@@ -110,6 +116,8 @@ func (d *linuxDevice) Events(ctx context.Context) <-chan Event {
 				select {
 				case ch <- e:
 				case <-ctx.Done():
+					return
+				case <-d.ctx.Done():
 					return
 				}
 			}
@@ -136,7 +144,7 @@ func (d *linuxDevice) readLoop(ctx context.Context, f *os.File, screenW, screenH
 		trackingID       int32 = -1
 		haveX, haveY     bool
 		absMaxX, absMaxY int32 = 767, 1023 // rM1 cyttsp defaults (KOReader)
-		mirrorXY         = isTouch         // rM1 finger: mirror both axes
+		mirrorXY               = isTouch   // rM1 finger: mirror both axes
 	)
 	if isTouch {
 		if mx, ok := eviocgabs(f, absMTPosX); ok && mx > 0 {
@@ -155,6 +163,10 @@ func (d *linuxDevice) readLoop(ctx context.Context, f *os.File, screenW, screenH
 		}
 		_, err := f.Read(buf)
 		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("input device %s: %v", f.Name(), err)
+				d.cancel()
+			}
 			return
 		}
 		ev := inputEvent32{
@@ -166,6 +178,15 @@ func (d *linuxDevice) readLoop(ctx context.Context, f *os.File, screenW, screenH
 		}
 		switch ev.Type {
 		case evKey:
+			if ev.Code == keyPower && ev.Value == 0 {
+				// Wait for release before handing back to xochitl, so the
+				// stock interface doesn't inherit half of a power press.
+				select {
+				case d.out <- Event{Kind: KeyPower}:
+				case <-ctx.Done():
+				}
+				continue
+			}
 			if ev.Value != 1 { // press only
 				continue
 			}

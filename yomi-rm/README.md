@@ -89,7 +89,8 @@ scp yomi-rm/config.example.json root@10.11.99.1:/home/root/.config/yomi-rm/confi
   "full_refresh_every": 6,
   "invert_buttons": false,
   "fit_whole_page": false,
-  "auto_rotate_spreads": false
+  "auto_rotate_spreads": false,
+  "contrast": 0
 }
 ```
 
@@ -109,7 +110,33 @@ scp yomi-rm/launcher/*.service root@10.11.99.1:/etc/systemd/system/
 ssh root@10.11.99.1 'chmod +x /home/root/apps/yomi-rm-launcher && systemctl daemon-reload && systemctl enable --now yomi-rm-launcher.service'
 ```
 
-Hold the middle Home button for three seconds and release to start Yomi. Tap Exit in the Library or Exit Yomi in Settings to return to the normal reMarkable interface. Holding Home again also exits, including when Yomi is unresponsive. A short Home press still navigates within the active app. Yomi's service restores the stock interface even if the reader crashes.
+Hold the middle Home button for three seconds and release to start Yomi. Tap Exit in the Library or Exit Yomi in Settings to return to the normal reMarkable interface. Holding Home again also exits, including when Yomi is unresponsive. A short Home press still navigates within the active app. Yomi's service restores the stock interface even if the reader crashes. The stock interface may briefly show its startup screen while it loads.
+
+**Power and sleep:** release the power button while using Yomi to return to the stock interface. Once My Files is visible, press Power again to sleep normally. Yomi also exits after ten minutes without a tap or button press, allowing the stock interface to manage automatic sleep and wake. If the system is suspended through systemd, the reader service is stopped before sleep. Open Yomi again after waking and use **Resume** for the last saved reading position.
+
+When upgrading an existing installation, rebuild and replace **both** binaries and the service files. Stop Yomi and its launcher before copying the new binaries, then reload systemd and start the launcher:
+
+```bash
+ssh root@10.11.99.1 'systemctl stop yomi-rm-launcher.service yomi-rm.service'
+scp dist/yomi-rm dist/yomi-rm-launcher root@10.11.99.1:/home/root/apps/
+scp yomi-rm/launcher/*.service root@10.11.99.1:/etc/systemd/system/
+ssh root@10.11.99.1 'chmod +x /home/root/apps/yomi-rm /home/root/apps/yomi-rm-launcher && systemctl daemon-reload && systemctl enable --now yomi-rm-launcher.service'
+```
+
+To diagnose a failed handoff over USB SSH, check the uptime and service journal:
+
+```sh
+uptime
+journalctl -b -u yomi-rm.service -u yomi-rm-launcher.service -u xochitl.service --no-pager -n 100
+```
+
+To restore the stock interface manually:
+
+```sh
+systemctl stop yomi-rm.service
+systemctl reset-failed xochitl.service
+systemctl start xochitl.service
+```
 
 To launch from My Files, create a dedicated Yomi Reader document and put its full `.metadata` path (under `/home/root/.local/share/remarkable/xochitl/`) in `/home/root/.config/yomi-rm/launcher-notebook`. Restart `yomi-rm-launcher.service`. The launcher detects when that exact document is opened in the stock reader. Exit returns to My Files so the same shortcut can be opened again.
 
@@ -118,11 +145,12 @@ To launch from My Files, create a dedicated Yomi Reader document and put its ful
 USB SSH (`ssh root@10.11.99.1`), then:
 
 ```sh
-systemctl stop xochitl   # done automatically unless -no-xochitl
-/home/root/apps/yomi-rm
-# Ctrl-C restores xochitl via defer; or:
-systemctl start xochitl
+systemctl start yomi-rm.service
+# Return to My Files:
+systemctl stop yomi-rm.service
 ```
+
+For framebuffer development without the launcher installed, run `/home/root/apps/yomi-rm` directly. Ctrl-C returns to the stock interface; using the service provides systemd's crash recovery and sleep handling.
 
 Useful flags:
 
@@ -136,6 +164,7 @@ Useful flags:
 - Tap a cover for the series page, where Resume shows the saved chapter and page. Start over begins the first chapter, and Last chapter begins the final chapter. Tap any chapter number to open it.
 - Select a reading mode on the series page. Auto fit detects ordinary manga pages or tall webtoon strips. Left-to-right and right-to-left open paged manga in the corresponding direction. Vertical fits individual pages, while Webtoon uses the server's panel-aware cuts.
 - Tap the left or right third of the reader in horizontal modes, or the top or bottom third in vertical and webtoon modes, to turn pages. Tap the middle for the reader controls, page scrubber, chapter navigation, and reading-mode buttons. Tap Close or the middle again to return to full-screen reading.
+- Use the **Contrast** minus and plus buttons in the reader controls to soften or strengthen grayscale midtones. Normal is the default, with two levels in either direction. The preference is saved on the tablet and applies locally to cached and upcoming reading pages.
 - Enable Whole page in the reader controls to fit every source image in its entirety with your selected reading direction. This preference is saved on the tablet.
 - Enable Auto-rotate beside Whole page to display double-page spreads sideways. Turn the tablet counterclockwise to read them with the page, controls and touch zones in landscape. Portrait pages return to the normal orientation. This preference is also saved on the tablet.
 - The physical Home button returns to the series page or Library.
@@ -149,7 +178,7 @@ go run ./cmd/yomi-rm -no-xochitl -config ./yomi-rm/config.example.json
 ```
 
 Framebuffer frames are written as PNGs under `yomi-rm-fb-out/`.
-Stdin keys: `l`/`r` turn pages, `h` home/back (Settings on Library), `s` Settings, `o`/Enter confirm or toggle the reader controls, `tap X Y` tap screen coordinates, `q` quit.
+Stdin keys: `l`/`r` turn pages, `h` home/back (Settings on Library), `s` Settings, `o`/Enter confirm or toggle the reader controls, `tap X Y` tap screen coordinates, `power` simulate the power-button exit, `q` quit.
 
 ## Layout
 

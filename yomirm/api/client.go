@@ -146,11 +146,11 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-func (c *Client) getJSON(rawURL string, v any) error {
+func (c *Client) getJSON(ctx context.Context, rawURL string, v any) error {
 	if err := c.requireConfigured(); err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
@@ -163,14 +163,14 @@ func (c *Client) getJSON(rawURL string, v any) error {
 }
 
 // ListSeries returns all entries in an e-ink library tab.
-func (c *Client) ListSeries(tab string) ([]Series, error) {
+func (c *Client) ListSeries(ctx context.Context, tab string) ([]Series, error) {
 	const limit = 200
 	var out []Series
 	seen := make(map[string]bool)
 	for offset := 0; ; offset += limit {
 		var page []Series
 		query := url.Values{"tab": {tab}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-		if err := c.getJSON(c.url("eink", "series")+"?"+query.Encode(), &page); err != nil {
+		if err := c.getJSON(ctx, c.url("eink", "series")+"?"+query.Encode(), &page); err != nil {
 			return nil, err
 		}
 		before := len(out)
@@ -201,9 +201,9 @@ func (c *Client) FetchCover(ctx context.Context, seriesID string) ([]byte, error
 }
 
 // PutReaderMode saves the series preference shared with the web reader.
-func (c *Client) PutReaderMode(seriesID, mode string) error {
+func (c *Client) PutReaderMode(ctx context.Context, seriesID, mode string) error {
 	body, _ := json.Marshal(map[string]string{"readerMode": mode})
-	req, err := http.NewRequest(http.MethodPut, c.url("eink", "series", seriesID, "reader-mode"), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.url("eink", "series", seriesID, "reader-mode"), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -216,16 +216,16 @@ func (c *Client) PutReaderMode(seriesID, mode string) error {
 }
 
 // ListChapters returns chapters for a series.
-func (c *Client) ListChapters(seriesID string) ([]Chapter, error) {
+func (c *Client) ListChapters(ctx context.Context, seriesID string) ([]Chapter, error) {
 	var out []Chapter
-	err := c.getJSON(c.url("eink", "series", seriesID, "chapters"), &out)
+	err := c.getJSON(ctx, c.url("eink", "series", seriesID, "chapters"), &out)
 	return out, err
 }
 
 // Screens triggers preparation and returns the screen count.
-func (c *Client) Screens(chapterID string, layout ScreenLayout) (*ScreensInfo, error) {
+func (c *Client) Screens(ctx context.Context, chapterID string, layout ScreenLayout) (*ScreensInfo, error) {
 	var out ScreensInfo
-	err := c.getJSON(c.url("eink", "chapters", chapterID, "screens")+screenQuery(layout), &out)
+	err := c.getJSON(ctx, c.url("eink", "chapters", chapterID, "screens")+screenQuery(layout), &out)
 	return &out, err
 }
 

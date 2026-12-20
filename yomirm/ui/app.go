@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"yomi-reader/yomirm/api"
 	"yomi-reader/yomirm/cache"
@@ -23,6 +24,8 @@ type App struct {
 	cache   *cache.Store
 	fb      fb.Device
 	in      input.Device
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	w, h int
 
@@ -57,6 +60,7 @@ type App struct {
 	editSecret  bool
 	kbPage      kbPage
 	kbShift     bool
+	kbFrame     []byte // previous keyboard frame, only while editing
 }
 
 type viewKind int
@@ -72,6 +76,7 @@ const (
 const (
 	homePageSize    = 9
 	chapterPageSize = 30
+	idleTimeout     = 10 * time.Minute
 )
 
 var errExit = errors.New("exit requested")
@@ -82,39 +87,88 @@ func New(cfg *config.Config, cfgPath string, client *api.Client, c *cache.Store,
 	if cfgPath == "" {
 		cfgPath = config.DefaultPath()
 	}
-	return &App{cfg: cfg, cfgPath: cfgPath, client: client, cache: c, fb: device, in: in, w: w, h: h, homeTab: tabBrowse}
+	return &App{cfg: cfg, cfgPath: cfgPath, client: client, cache: c, fb: device, in: in, ctx: context.Background(), w: w, h: h, homeTab: tabBrowse}
 }
 
 // Run is the main event loop. Restoring xochitl is the caller's job.
 func (a *App) Run(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	a.ctx = runCtx
+	a.cancel = cancel
 	defer a.stopPrefetch()
+	defer cancel()
+	events := watchInput(runCtx, a.in.Events(runCtx), idleTimeout, cancel)
 	if a.cfg.ServerURL == "" || !a.client.Configured() {
 		a.openSettings("Set the yomi server URL, then Save & connect")
 	} else if err := a.loadSeries(); err != nil {
+		if runCtx.Err() != nil {
+			return ctx.Err()
+		}
 		a.openSettings(err.Error())
 	} else {
 		a.view = viewSeries
 		a.drawSeries()
 	}
 
-	events := a.in.Events(ctx)
 	for {
+		if runCtx.Err() != nil {
+			return ctx.Err()
+		}
 		select {
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			return ctx.Err()
 		case e, ok := <-events:
-			if !ok {
-				return nil
+			if !ok || runCtx.Err() != nil {
+				return ctx.Err()
 			}
 			if err := a.handle(e); err != nil {
 				if errors.Is(err, errExit) {
+					log.Print("Exit requested")
 					return nil
+				}
+				if runCtx.Err() != nil {
+					return ctx.Err()
 				}
 				log.Printf("ui: %v", err)
 				a.showError(err)
 			}
 		}
 	}
+}
+
+// Keep the power button and inactivity timer responsive while the UI is
+// waiting for the server. Cancel first, then let Run finish and release
+// the input and framebuffer in the caller.
+func watchInput(ctx context.Context, source <-chan input.Event, idle time.Duration, cancel context.CancelFunc) <-chan input.Event {
+	events := make(chan input.Event, 32)
+	go func() {
+		defer close(events)
+		timer := time.NewTimer(idle)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				log.Print("Idle timeout: returning to the stock interface")
+				cancel()
+				return
+			case e, ok := <-source:
+				if !ok || e.Kind == input.KeyPower {
+					log.Print("Input ended or Power released: returning to the stock interface")
+					cancel()
+					return
+				}
+				timer.Reset(idle)
+				select {
+				case events <- e:
+				default:
+					// Keep monitoring power and idle time even if the UI is busy.
+				}
+			}
+		}
+	}()
+	return events
 }
 
 func (a *App) handle(e input.Event) error {
@@ -148,7 +202,7 @@ func (a *App) loadSeries() error {
 }
 
 func (a *App) loadHomeTab(tab string) error {
-	list, err := a.client.ListSeries(tab)
+	list, err := a.client.ListSeries(a.ctx, tab)
 	if err != nil {
 		return err
 	}
@@ -218,7 +272,7 @@ func (a *App) handleSeries(e input.Event) error {
 
 func (a *App) openChapters() error {
 	se := a.series[a.selSerie]
-	list, err := a.client.ListChapters(se.ID)
+	list, err := a.client.ListChapters(a.ctx, se.ID)
 	if err != nil {
 		return err
 	}
@@ -330,7 +384,7 @@ func (a *App) setMode(mode string) error {
 	if mode == a.mode {
 		return nil
 	}
-	if err := a.client.PutReaderMode(a.series[a.selSerie].ID, mode); err != nil {
+	if err := a.client.PutReaderMode(a.ctx, a.series[a.selSerie].ID, mode); err != nil {
 		return err
 	}
 	a.mode = mode
@@ -341,8 +395,11 @@ func (a *App) setMode(mode string) error {
 // openReaderAt opens a chapter at the requested screen (-1 means the last screen).
 func (a *App) openReaderAt(chapter, screen int) error {
 	ch := a.chapters[chapter]
+	if err := a.drawLoading("Opening chapter…", "Chapter "+chapterLabel(ch)); err != nil {
+		return err
+	}
 	a.stopPrefetch()
-	info, err := a.client.Screens(ch.ID, a.screenLayout(a.mode))
+	info, err := a.client.Screens(a.ctx, ch.ID, a.screenLayout(a.mode))
 	if err != nil {
 		return err
 	}
@@ -382,7 +439,7 @@ func (a *App) displayChapter(chapter, screen int, info *api.ScreensInfo, mode st
 	if err != nil {
 		return err
 	}
-	if err := a.fb.DrawRGB565(pixels, fb.WaveformGC16, true); err != nil {
+	if err := a.drawPixels(pixels, true); err != nil {
 		return err
 	}
 	a.selChap = chapter
@@ -473,7 +530,7 @@ func (a *App) jumpTo(n int) error {
 	a.turns++
 	landscape := a.info.IsLandscape(n)
 	full := a.menu || landscape != a.info.IsLandscape(a.screen) || (a.cfg.FullRefreshEvery > 0 && a.turns%a.cfg.FullRefreshEvery == 0)
-	if err := a.fb.DrawRGB565(pixels, fb.WaveformGC16, full); err != nil {
+	if err := a.drawPixels(pixels, full); err != nil {
 		return err
 	}
 	a.screen, a.menu = n, false
@@ -486,8 +543,11 @@ func (a *App) changeReaderLayout(layout api.ScreenLayout) error {
 	if layout == a.screenLayout(a.mode) {
 		return a.toggleReaderMenu()
 	}
+	if err := a.drawLoading("Preparing layout…", "Please wait"); err != nil {
+		return err
+	}
 	a.stopPrefetch()
-	info, err := a.client.Screens(a.chapterID, layout)
+	info, err := a.client.Screens(a.ctx, a.chapterID, layout)
 	if err != nil {
 		return err
 	}
@@ -514,6 +574,29 @@ func (a *App) changeReaderLayout(layout api.ScreenLayout) error {
 		*a.cfg = updated
 	}
 	return a.displayChapter(a.selChap, screen, info, pageMode)
+}
+
+func (a *App) changeContrast(delta int) error {
+	level := max(config.ContrastMin, min(config.ContrastMax, a.cfg.Contrast+delta))
+	if level == a.cfg.Contrast {
+		return nil
+	}
+	a.stopPrefetch()
+	loader := a.newScreenLoader(a.chapterID, a.screenLayout(a.pageMode), &a.info, level)
+	pixels, err := loader.load(a.ctx, a.screen)
+	if err != nil {
+		a.startPrefetch()
+		return err
+	}
+	updated := *a.cfg
+	updated.Contrast = level
+	if err := config.Save(a.cfgPath, &updated); err != nil {
+		a.startPrefetch()
+		return err
+	}
+	*a.cfg = updated
+	a.startPrefetch()
+	return a.drawReaderMenu(pixels)
 }
 
 // mapReaderScreen keeps the same source image when a spread becomes one screen
@@ -586,7 +669,7 @@ func (a *App) showError(err error) {
 		drawCentered(img, a.h/2+20+i*48, line, colBlack)
 	}
 	drawCentered(img, a.h/2+170, "Home = back", colDark)
-	_ = a.fb.DrawImage(img, fb.WaveformGC16, true)
+	_ = a.drawFrame(img, true)
 }
 
 func truncate(s string, n int) string {

@@ -16,13 +16,17 @@ import (
 	"yomi-reader/yomirm/api"
 	"yomi-reader/yomirm/cache"
 	"yomi-reader/yomirm/config"
+	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
 )
 
 type testFramebuffer struct {
-	frames int
-	last   []byte
-	full   bool
+	frames   int
+	last     []byte
+	full     bool
+	region   image.Rectangle
+	waveform uint32
+	regions  int
 }
 
 func (f *testFramebuffer) Size() (int, int) { return 1404, 1872 }
@@ -33,6 +37,35 @@ func (f *testFramebuffer) DrawRGB565(pixels []byte, _ uint32, full bool) error {
 	f.frames++
 	f.last, f.full = pixels, full
 	return nil
+}
+
+func (f *testFramebuffer) DrawRegionRGB565(rect image.Rectangle, pixels []byte, waveform uint32) error {
+	if rect.Empty() || !rect.In(image.Rect(0, 0, 1404, 1872)) || len(pixels) != rect.Dx()*rect.Dy()*2 {
+		return fmt.Errorf("invalid framebuffer region: %v", rect)
+	}
+	f.frames++
+	f.regions++
+	f.region, f.waveform, f.full = rect, waveform, false
+	return nil
+}
+
+func TestKeyboardUsesPartialRefreshes(t *testing.T) {
+	f := &testFramebuffer{}
+	a := New(config.Default(), "", nil, nil, f, nil)
+	a.beginEdit("Username", "ab", false)
+	if !f.full || f.regions != 0 {
+		t.Fatal("opening the keyboard should perform one full refresh")
+	}
+	_, keysTop := a.kbGeometry()
+	a.tapKeyboard(50, keysTop+kbRowH/2)
+	if a.editBuf != "abq" || f.full || f.regions != 1 || f.region.Dy() > 80 || f.waveform != fb.WaveformDU {
+		t.Fatalf("typing should refresh only the changed text line: %v", f.region)
+	}
+	actionTop, _ := a.kbGeometry()
+	a.tapKeyboard(a.w*5/8, actionTop+kbActionH/2)
+	if a.kbPage != kbSymbols || f.full || f.regions != 2 || f.region.Min.Y < keysTop || f.waveform != fb.WaveformGC16 {
+		t.Fatalf("changing keyboard layout should refresh the keys: %v", f.region)
+	}
 }
 
 func TestAutoRotateSpreadNavigation(t *testing.T) {
@@ -202,6 +235,82 @@ func TestExitButtonClosesApp(t *testing.T) {
 				t.Fatalf("tapping Exit should end the event loop: %v", err)
 			}
 		})
+	}
+}
+
+func TestPowerButtonCancelsBlockedStartup(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	client, err := api.New(server.URL, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ServerURL = server.URL
+	in := exitTestInput{events: make(chan input.Event, 1)}
+	a := New(cfg, "", client, nil, &testFramebuffer{}, in)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("library request did not start")
+	}
+	in.events <- input.Event{Kind: input.KeyPower}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("power button should exit cleanly: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("power button did not interrupt the blocked library request")
+	}
+}
+
+func TestChapterShowsLoadingBeforeServerPreparation(t *testing.T) {
+	f := &testFramebuffer{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	client, err := api.New(server.URL, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(config.Default(), "", client, nil, f, nil)
+	a.chapters = []api.Chapter{{ID: "chapter", Number: 1}}
+	if err := a.openReaderAt(0, 0); err == nil {
+		t.Fatal("chapter request should fail with the server error")
+	}
+	if f.regions != 1 || f.region.Dy() != 192 || f.full {
+		t.Fatal("chapter opening should draw a loading card even when preparation fails")
+	}
+}
+
+func TestInputIdleTimeoutCancelsReader(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	source := make(chan input.Event, 1)
+	events := watchInput(ctx, source, 50*time.Millisecond, cancel)
+	source <- input.Event{Kind: input.KeyRight}
+	select {
+	case e := <-events:
+		if e.Kind != input.KeyRight {
+			t.Fatal("input must be forwarded while the reader is active")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("input was not forwarded")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("inactivity should cancel the reader")
 	}
 }
 

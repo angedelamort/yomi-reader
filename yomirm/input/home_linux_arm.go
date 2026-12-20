@@ -7,11 +7,13 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-// WatchHomeHold observes the physical Home button without grabbing it from
-// xochitl or the reader. A long press triggers once, when the button is released.
-func WatchHomeHold(ctx context.Context, hold time.Duration, toggle func()) error {
+// WatchButtons observes long Home presses and Power releases independently
+// of the reader, without grabbing the keys from the stock interface.
+func WatchButtons(ctx context.Context, hold time.Duration, button func(Kind)) error {
 	devices, err := listInputDevices()
 	if err != nil {
 		return err
@@ -26,7 +28,7 @@ func WatchHomeHold(ctx context.Context, hold time.Duration, toggle func()) error
 	if path == "" {
 		return fmt.Errorf("gpio-keys input device not found")
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
@@ -43,7 +45,14 @@ func WatchHomeHold(ctx context.Context, hold time.Duration, toggle func()) error
 			}
 			return err
 		}
-		if event.Type != evKey || event.Code != keyHome {
+		if event.Type != evKey {
+			continue
+		}
+		if event.Code == keyPower && event.Value == 0 {
+			button(KeyPower)
+			continue
+		}
+		if event.Code != keyHome {
 			continue
 		}
 		at := time.Duration(event.Sec)*time.Second + time.Duration(event.Usec)*time.Microsecond
@@ -52,7 +61,7 @@ func WatchHomeHold(ctx context.Context, hold time.Duration, toggle func()) error
 			pressedAt, pressed = at, true
 		case 0:
 			if pressed && at-pressedAt >= hold {
-				toggle()
+				button(KeyHome)
 			}
 			pressed = false
 		}

@@ -1,14 +1,20 @@
 [Unit]
 Description=Yomi Reader
-After=home.mount
+After=home.mount xochitl.service
+Conflicts=xochitl.service sleep.target
+Before=sleep.target
+OnFailure=xochitl.service
+OnFailureJobMode=fail
 
 [Service]
 Type=simple
 Environment=HOME=/home/root
 WorkingDirectory=/home/root
-ExecStartPre=/bin/systemctl stop xochitl.service
 ExecStart=/home/root/apps/yomi-rm -no-xochitl
+# Intentional UI switches count toward xochitl's stock start limit. The
+# firmware's failure handler may reboot the tablet if that limit is exceeded.
+ExecStopPost=-/bin/systemctl reset-failed xochitl.service
 ExecStopPost=-/home/root/apps/yomi-rm-launcher return-home
-ExecStopPost=-/bin/systemctl start --no-block xochitl.service
+ExecStopPost=/bin/systemctl start --no-block --job-mode=fail xochitl.service
 TimeoutStartSec=20s
-TimeoutStopSec=5s
+TimeoutStopSec=15s

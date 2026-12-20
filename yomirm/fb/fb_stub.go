@@ -42,6 +42,26 @@ func (d *stubDevice) DrawRGB565(pixels []byte, waveform uint32, full bool) error
 	return d.dumpLocked()
 }
 
+func (d *stubDevice) DrawRegionRGB565(rect image.Rectangle, pixels []byte, waveform uint32) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if rect.Empty() || !rect.In(image.Rect(0, 0, d.width, d.height)) || len(pixels) < rect.Dx()*rect.Dy()*2 {
+		return fmt.Errorf("invalid framebuffer region: %v", rect)
+	}
+	if d.pixels == nil {
+		d.pixels = make([]byte, d.width*d.height*2)
+		for i := range d.pixels {
+			d.pixels[i] = 0xff
+		}
+	}
+	stride := rect.Dx() * 2
+	for y := 0; y < rect.Dy(); y++ {
+		dst := ((rect.Min.Y+y)*d.width + rect.Min.X) * 2
+		copy(d.pixels[dst:dst+stride], pixels[y*stride:(y+1)*stride])
+	}
+	return d.dumpLocked()
+}
+
 func (d *stubDevice) DrawImage(img image.Image, waveform uint32, full bool) error {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()

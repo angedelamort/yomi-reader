@@ -1,10 +1,6 @@
 package ui
 
-import (
-	"image"
-
-	"yomi-reader/yomirm/fb"
-)
+import "image"
 
 func (a *App) screenSize(landscape bool) (int, int) {
 	if landscape {
@@ -70,5 +66,5 @@ func (a *App) drawReaderFrame(pixels []byte, landscape, full bool) error {
 	if landscape {
 		pixels = rotateRGB565Clockwise(pixels, a.h, a.w)
 	}
-	return a.fb.DrawRGB565(pixels, fb.WaveformGC16, full)
+	return a.drawPixels(pixels, full)
 }

@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -40,10 +41,19 @@ func loadNotebook() (*notebookLauncher, error) {
 // opened observes only the stock reader's current document ID. LastOpen is set
 // when a document opens and cleared when the user returns to My Files. A new
 // opening can trigger the launcher as soon as the previous document is closed.
-func (n *notebookLauncher) opened() bool {
+func (n *notebookLauncher) opened(ctx context.Context) bool {
 	data, err := os.ReadFile(xochitlConfig)
 	if err != nil || len(data) == 0 {
 		return false
+	}
+	// The return-home helper clears LastOpen while xochitl is stopped.
+	// Wait until the stock UI is running before arming the shortcut again.
+	if !n.armed && !documentIsOpen(string(data), n.id) {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if state, err := activeState(ctx, "xochitl.service"); err != nil || state != "active" {
+			return false
+		}
 	}
 	return n.observe(string(data))
 }
@@ -75,11 +85,13 @@ func clearLauncherDocument() error {
 	if err != nil || notebook == nil {
 		return err
 	}
-	state, err := exec.Command("systemctl", "show", "-p", "ActiveState", "xochitl.service").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	state, err := activeState(ctx, "xochitl.service")
 	if err != nil {
 		return err
 	}
-	if value := strings.TrimSpace(string(state)); value != "ActiveState=inactive" && value != "ActiveState=failed" {
+	if state != "inactive" && state != "failed" {
 		return nil
 	}
 	info, err := os.Lstat(xochitlConfig)

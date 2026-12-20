@@ -129,4 +129,32 @@ func TestPrefetchPreparesFramebufferReadyPages(t *testing.T) {
 	default:
 		t.Fatal("prefetch worker did not stop")
 	}
+	if err := a.toggleReaderMenu(); err != nil {
+		t.Fatal(err)
+	}
+	r := a.readerMenuLayout().contrastPlus
+	if err := a.handleReaderMenu(image.Pt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2)); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Contrast != 1 || !a.menu || a.screen != 1 || downloads[1].Load() != 1 {
+		t.Fatal("contrast should retain the current screen and menu without redownloading the page")
+	}
+	restored, err := config.Load(a.cfgPath)
+	if err != nil || restored.Contrast != 1 {
+		t.Fatalf("contrast setting did not persist: %v", err)
+	}
+}
+
+func TestAdjustContrast(t *testing.T) {
+	normal := []byte{0, 64, 128, 192, 255}
+	high := append([]byte(nil), normal...)
+	low := append([]byte(nil), normal...)
+	adjustContrast(high, 2)
+	adjustContrast(low, -2)
+	if high[0] != 0 || high[4] != 255 || high[1] >= normal[1] || high[3] <= normal[3] {
+		t.Fatalf("high contrast should strengthen midtones and preserve endpoints: %v", high)
+	}
+	if low[0] != 0 || low[4] != 255 || low[1] <= normal[1] || low[3] >= normal[3] {
+		t.Fatalf("low contrast should soften midtones and preserve endpoints: %v", low)
+	}
 }

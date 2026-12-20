@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"strings"
@@ -172,7 +173,7 @@ func (a *App) drawSettings() {
 		drawString(img, 40, yMid, line, colBlack)
 	}
 	drawString(img, 40, a.h-50, "Home = back without reconnect", colDark)
-	_ = a.fb.DrawImage(img, fb.WaveformGC16, true)
+	_ = a.drawFrame(img, true)
 }
 
 func maskSecret(s string) string {
@@ -188,6 +189,7 @@ func (a *App) beginEdit(title, initial string, secret bool) {
 	a.editSecret = secret
 	a.kbPage = kbLetters
 	a.kbShift = false
+	a.kbFrame = nil
 	a.view = viewKeyboard
 	a.drawKeyboard()
 }
@@ -195,6 +197,7 @@ func (a *App) beginEdit(title, initial string, secret bool) {
 func (a *App) handleKeyboard(e input.Event) error {
 	switch e.Kind {
 	case input.KeyHome:
+		a.kbFrame = nil
 		a.view = viewSettings
 		a.drawSettings()
 	case input.KeyLeft:
@@ -223,6 +226,7 @@ func (a *App) commitEdit() {
 		a.cfg.Password = a.editBuf
 	}
 	a.view = viewSettings
+	a.kbFrame = nil
 	a.drawSettings()
 }
 
@@ -364,5 +368,33 @@ func (a *App) drawKeyboard() {
 			drawString(img, x0+(cell-lw)/2, y0+kbRowH*2/3, label, colBlack)
 		}
 	}
-	_ = a.fb.DrawImage(img, fb.WaveformGC16, true)
+	if a.kbFrame == nil {
+		if a.drawFrame(img, true) == nil {
+			a.kbFrame = img.Pix
+		}
+		return
+	}
+	// Refresh only rows whose pixels changed. Most edits affect a single
+	// line of black text and can use the fast monochrome waveform.
+	top, bottom := a.h, 0
+	for y := 0; y < a.h; y++ {
+		row := y * a.w
+		if !bytes.Equal(img.Pix[row:row+a.w], a.kbFrame[row:row+a.w]) {
+			top = min(top, y)
+			bottom = y + 1
+		}
+	}
+	if top >= bottom {
+		return
+	}
+	top = top / 8 * 8
+	bottom = min(a.h, (bottom+7)/8*8)
+	waveform := uint32(fb.WaveformGC16)
+	if bottom <= actionTop-50 {
+		waveform = fb.WaveformDU
+	}
+	pixels := fb.GrayToRGB565(img.Pix[top*a.w:bottom*a.w], a.w, bottom-top)
+	if a.drawRegion(image.Rect(0, top, a.w, bottom), pixels, waveform) == nil {
+		a.kbFrame = img.Pix
+	}
 }

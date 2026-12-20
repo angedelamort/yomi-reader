@@ -23,7 +23,14 @@ type Config struct {
 	FitWholePage bool `json:"fit_whole_page"`
 	// AutoRotateSpreads displays landscape source pages in landscape orientation.
 	AutoRotateSpreads bool `json:"auto_rotate_spreads"`
+	// Contrast adjusts the grayscale midtones of reading pages locally.
+	Contrast int `json:"contrast"`
 }
+
+const (
+	ContrastMin = -2
+	ContrastMax = 2
+)
 
 // Default returns a blank config suitable for first-run Settings.
 func Default() *Config {
@@ -100,6 +107,7 @@ func (c *Config) applyDefaults() {
 	if c.FullRefreshEvery <= 0 {
 		c.FullRefreshEvery = 6
 	}
+	c.Contrast = max(ContrastMin, min(ContrastMax, c.Contrast))
 }
 
 // CacheDir returns the on-device screen cache directory.
