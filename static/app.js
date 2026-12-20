@@ -971,8 +971,12 @@
 
     /* ---- metadata ---- */
     var titleIn = h('input', { type: 'text', required: true, value: series.title || '', autocomplete: 'off' });
-    var aliasIn = h('input', { type: 'text', value: series.alias || '', autocomplete: 'off',
-      placeholder: t('display_title_ph') });
+    var aliasIn = h('input', { type: 'text', value: series.alias || '', autocomplete: 'off' });
+    function syncAliasPlaceholder() {
+      aliasIn.placeholder = titleIn.value.trim();
+    }
+    titleIn.addEventListener('input', syncAliasPlaceholder);
+    syncAliasPlaceholder();
     var authorsIn = h('input', { type: 'text', value: series.authors || '', autocomplete: 'off' });
     var statusKnown = ['Ongoing', 'Completed', 'Hiatus', 'Cancelled'];
     var statusCur = series.status || '';

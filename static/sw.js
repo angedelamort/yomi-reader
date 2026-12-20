@@ -1,6 +1,6 @@
 /* Yomi Reader — service worker (app shell + cover/page caches). */
 /* Bump SHELL_CACHE when shell assets change in a breaking way. */
-const SHELL_CACHE = 'yomi-shell-v2';
+const SHELL_CACHE = 'yomi-shell-v3';
 const COVER_CACHE = 'yomi-covers-v1';
 const PAGE_CACHE = 'yomi-pages-v1';
 const SHELL = [
