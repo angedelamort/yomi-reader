@@ -31,7 +31,7 @@ services:
       - yomi-data:/data                 # SQLite + cover cache
       # Library root (read-only). Layout: <root>/mangas/{Source}/{Series}/...
       # Windows example: D:/library:/manga:ro
-      - /path/to/suwayomi:/manga:ro
+      - /path/to/library:/manga:ro
 
 volumes:
   yomi-data:

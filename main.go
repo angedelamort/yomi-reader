@@ -21,10 +21,6 @@ import (
 // version is overridden at build time via -ldflags.
 var version = "dev"
 
-// bootstrapLibraryPath is registered automatically on first run when it exists
-// and DEFAULT_LIBRARY_PATH is not set.
-const bootstrapLibraryPath = `D:\library`
-
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -183,8 +179,8 @@ func bootstrapAdmin(cfg *config.Config, store *library.Store) error {
 	return nil
 }
 
-// bootstrapLibrary registers DEFAULT_LIBRARY_PATH (or D:\library when
-// present) as a library the first time the app runs.
+// bootstrapLibrary registers DEFAULT_LIBRARY_PATH as a library the first time
+// the app runs.
 func bootstrapLibrary(cfg *config.Config, store *library.Store) {
 	if done, _ := store.GetSetting(library.SettingBootstrapDone, ""); done != "" {
 		return
@@ -195,11 +191,6 @@ func bootstrapLibrary(cfg *config.Config, store *library.Store) {
 	}
 
 	path := cfg.DefaultLibraryPath
-	if path == "" {
-		if st, err := os.Stat(bootstrapLibraryPath); err == nil && st.IsDir() {
-			path = bootstrapLibraryPath
-		}
-	}
 	if path == "" {
 		return
 	}
