@@ -145,6 +145,113 @@ func TestPrefetchPreparesFramebufferReadyPages(t *testing.T) {
 	}
 }
 
+func TestPrefetchCrossesChapterBoundary(t *testing.T) {
+	jpg := new(bytes.Buffer)
+	if err := jpeg.Encode(jpg, image.NewGray(image.Rect(0, 0, 90, 120)), nil); err != nil {
+		t.Fatal(err)
+	}
+	currentInfo := api.ScreensInfo{Count: 5, Format: "manga", ReaderMode: "rtl"}
+	nextInfo := api.ScreensInfo{Count: 2, Format: "webtoon", ReaderMode: "webtoon"}
+	nextStarted, releaseNext := make(chan struct{}, 1), make(chan struct{})
+	var nextPreparations, nextDownloads atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /eink/chapters/{id}/screens", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "next" {
+			nextPreparations.Add(1)
+			select {
+			case nextStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseNext:
+			case <-r.Context().Done():
+				return
+			}
+			json.NewEncoder(w).Encode(nextInfo)
+			return
+		}
+		json.NewEncoder(w).Encode(currentInfo)
+	})
+	mux.HandleFunc("GET /eink/chapters/{id}/screens/{n}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "next" {
+			if r.URL.Query().Get("mode") != "webtoon" {
+				http.Error(w, "wrong reading mode", http.StatusBadRequest)
+				return
+			}
+			nextDownloads.Add(1)
+		}
+		w.Write(jpg.Bytes())
+	})
+	mux.HandleFunc("PUT /eink/chapters/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client, err := api.New(server.URL, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := cache.New(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ServerURL, cfg.Contrast = server.URL, 1
+	framebuffer := &testFramebuffer{}
+	a := New(cfg, "", client, store, framebuffer, nil)
+	defer a.stopPrefetch()
+	a.chapters = []api.Chapter{{ID: "current", Number: 1}, {ID: "next", Number: 2}}
+	a.mode = "auto"
+	if err := a.openReaderAt(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-nextStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("next chapter preparation did not start upon opening the current chapter")
+	}
+	current := a.newScreenLoader("current", a.screenLayout("rtl"), &currentInfo, cfg.Contrast)
+	next := a.newScreenLoader("next", a.screenLayout("webtoon"), &nextInfo, cfg.Contrast)
+	waitForFrame := func(loader screenLoader, n int) []byte {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if p := store.GetDecoded(loader.decodedKey, n); p != nil {
+				return p
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("chapter %s screen %d was not prefetched", loader.chapterID, n)
+		return nil
+	}
+	// Current pages must continue to prefetch while the next chapter is being
+	// prepared on the server.
+	waitForFrame(current, 3)
+	close(releaseNext)
+	if err := a.jumpTo(2); err != nil {
+		t.Fatal(err)
+	}
+	waitForFrame(next, 0)
+	if store.GetDecoded(current.decodedKey, 2) == nil || store.GetDecoded(current.decodedKey, 3) == nil || store.GetDecoded(current.decodedKey, 4) == nil {
+		t.Fatal("prefetch did not retain the current and remaining screens")
+	}
+	if err := a.jumpTo(4); err != nil {
+		t.Fatal(err)
+	}
+	waitForFrame(next, 1)
+	prepared := waitForFrame(next, 0)
+	regions := framebuffer.regions
+	if err := a.turn(1); err != nil {
+		t.Fatal(err)
+	}
+	if a.selChap != 1 || a.screen != 0 || a.pageMode != "webtoon" || a.info.Count != nextInfo.Count {
+		t.Fatal("chapter turn did not adopt the prefetched chapter's layout")
+	}
+	if &framebuffer.last[0] != &prepared[0] || framebuffer.regions != regions || nextPreparations.Load() != 1 || nextDownloads.Load() != 2 {
+		t.Fatal("chapter turn did not reuse the prefetched metadata and ready frame")
+	}
+}
+
 func TestAdjustContrast(t *testing.T) {
 	normal := []byte{0, 64, 128, 192, 255}
 	high := append([]byte(nil), normal...)

@@ -51,6 +51,7 @@ type App struct {
 	cancelPrefetch context.CancelFunc
 	prefetchPages  chan int
 	prefetchDone   chan struct{}
+	nextChapter    *chapterPrefetch
 
 	// Settings / on-screen keyboard.
 	settingsSel settingsField
@@ -395,8 +396,35 @@ func (a *App) setMode(mode string) error {
 // openReaderAt opens a chapter at the requested screen (-1 means the last screen).
 func (a *App) openReaderAt(chapter, screen int) error {
 	ch := a.chapters[chapter]
+	next := a.nextChapter
+	if next != nil && next.chapterID == ch.ID {
+		// Skip the loading refresh when the requested frame is already prepared.
+		select {
+		case <-next.done:
+			if next.loader != nil {
+				n := chapterScreen(screen, next.loader.info.Count)
+				if a.cache.GetDecoded(next.loader.decodedKey, n) != nil {
+					return a.displayChapter(chapter, n, &next.loader.info, next.loader.layout.Mode)
+				}
+			}
+		default:
+		}
+	}
 	if err := a.drawLoading("Opening chapter…", "Chapter "+chapterLabel(ch)); err != nil {
 		return err
+	}
+	if next != nil && next.chapterID == ch.ID {
+		// Reuse any preparation already underway. Keep the page worker alive
+		// until displayChapter has obtained the frame it may be decoding.
+		select {
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		case <-next.done:
+			if next.loader != nil {
+				n := chapterScreen(screen, next.loader.info.Count)
+				return a.displayChapter(chapter, n, &next.loader.info, next.loader.layout.Mode)
+			}
+		}
 	}
 	a.stopPrefetch()
 	info, err := a.client.Screens(a.ctx, ch.ID, a.screenLayout(a.mode))
@@ -406,10 +434,14 @@ func (a *App) openReaderAt(chapter, screen int) error {
 	if info.Count <= 0 {
 		return fmt.Errorf("chapter has no reading pages")
 	}
+	return a.displayChapter(chapter, chapterScreen(screen, info.Count), info, effectivePageMode(a.mode, info))
+}
+
+func chapterScreen(screen, count int) int {
 	if screen == -1 {
-		screen = info.Count - 1
+		return count - 1
 	}
-	return a.displayChapter(chapter, min(screen, info.Count-1), info, effectivePageMode(a.mode, info))
+	return min(screen, count-1)
 }
 
 func (a *App) screenLayout(mode string) api.ScreenLayout {
@@ -442,6 +474,7 @@ func (a *App) displayChapter(chapter, screen int, info *api.ScreensInfo, mode st
 	if err := a.drawPixels(pixels, true); err != nil {
 		return err
 	}
+	a.stopPrefetch()
 	a.selChap = chapter
 	a.chapterPage = chapter / chapterPageSize
 	a.chapterID, a.screen, a.info = ch.ID, screen, *info

@@ -17,6 +17,14 @@ import (
 
 const prefetchAhead = 3
 
+// chapterPrefetch prepares the following chapter's layout on the server. The
+// loader is published when done is closed, or remains nil if preparation fails.
+type chapterPrefetch struct {
+	chapterID string
+	done      chan struct{}
+	loader    *screenLoader
+}
+
 // screenLoader captures a chapter's layout and prepares complete physical
 // framebuffer images, including the rotation of landscape spreads.
 type screenLoader struct {
@@ -120,6 +128,10 @@ func (a *App) stopPrefetch() {
 	if a.cancelPrefetch != nil {
 		a.cancelPrefetch()
 		<-a.prefetchDone
+		if a.nextChapter != nil {
+			<-a.nextChapter.done
+			a.nextChapter = nil
+		}
 		a.cancelPrefetch = nil
 		a.prefetchPages, a.prefetchDone = nil, nil
 	}
@@ -134,9 +146,11 @@ func (a *App) startPrefetch() {
 		// Connection settings may change once the reader is closed.
 		client := *loader.client
 		loader.client = &client
+		next := a.prepareNextChapter(ctx, &client)
+		a.nextChapter = next
 		go func() {
 			defer close(done)
-			loader.prefetch(ctx, pages)
+			loader.prefetch(ctx, pages, next)
 		}()
 	}
 	// Keep the same worker on page turns. Only the requested range changes,
@@ -148,7 +162,29 @@ func (a *App) startPrefetch() {
 	a.prefetchPages <- a.screen + 1
 }
 
-func (l screenLoader) prefetch(ctx context.Context, pages <-chan int) {
+func (a *App) prepareNextChapter(ctx context.Context, client *api.Client) *chapterPrefetch {
+	if a.selChap+1 >= len(a.chapters) {
+		return nil
+	}
+	next := &chapterPrefetch{chapterID: a.chapters[a.selChap+1].ID, done: make(chan struct{})}
+	layout, contrast := a.screenLayout(a.mode), a.cfg.Contrast
+	// Server-side screen preparation can take a long time. Run it alongside
+	// the current chapter's prefetch so page turns remain responsive.
+	go func() {
+		defer close(next.done)
+		info, err := client.Screens(ctx, next.chapterID, layout)
+		if err != nil || info.Count <= 0 {
+			return
+		}
+		layout.Mode = effectivePageMode(layout.Mode, info)
+		loader := a.newScreenLoader(next.chapterID, layout, info, contrast)
+		loader.client = client
+		next.loader = &loader
+	}()
+	return next
+}
+
+func (l screenLoader) prefetch(ctx context.Context, pages <-chan int, following *chapterPrefetch) {
 	for {
 		var from int
 		select {
@@ -156,23 +192,42 @@ func (l screenLoader) prefetch(ctx context.Context, pages <-chan int) {
 			return
 		case from = <-pages:
 		}
-		// Retain the displayed frame alongside the three upcoming ones.
-		l.cache.GetDecoded(l.decodedKey, from-1)
-		next, end := from, min(from+prefetchAhead, l.info.Count)
-		for next < end {
-			select {
-			case <-ctx.Done():
-				return
-			case from = <-pages:
-				l.cache.GetDecoded(l.decodedKey, from-1)
-				next, end = from, min(from+prefetchAhead, l.info.Count)
-				continue
-			default:
+	window:
+		for {
+			// Retain the displayed frame alongside the three upcoming ones,
+			// even if those pages span two chapters.
+			l.cache.GetDecoded(l.decodedKey, from-1)
+			for n := from; n < from+prefetchAhead; n++ {
+				select {
+				case <-ctx.Done():
+					return
+				case from = <-pages:
+					continue window
+				default:
+				}
+				loader, screen := l, n
+				if n >= l.info.Count {
+					if following == nil {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case from = <-pages:
+						continue window
+					case <-following.done:
+					}
+					screen = n - l.info.Count
+					if following.loader == nil || screen >= following.loader.info.Count {
+						break
+					}
+					loader = *following.loader
+				}
+				if _, err := loader.load(ctx, screen); err != nil {
+					break
+				}
 			}
-			if _, err := l.load(ctx, next); err != nil {
-				break
-			}
-			next++
+			break
 		}
 	}
 }

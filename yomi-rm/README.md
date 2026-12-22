@@ -169,7 +169,7 @@ Useful flags:
 - Enable Auto-rotate beside Whole page to display double-page spreads sideways. Turn the tablet counterclockwise to read them with the page, controls and touch zones in landscape. Portrait pages return to the normal orientation. This preference is also saved on the tablet.
 - The physical Home button returns to the series page or Library.
 
-While reading, the client prepares the next three pages as RGB565 framebuffer buffers in the background, including landscape rotation. The in-memory cache holds four decoded screens (about 20 MiB on a reMarkable 1), and downloaded JPEGs remain available in the disk cache.
+While reading, the client asks the server to prepare the next chapter and prepares the next three pages as RGB565 framebuffer buffers in the background, including landscape rotation and pages across chapter boundaries. The in-memory cache holds four decoded screens (about 20 MiB on a reMarkable 1), and downloaded JPEGs remain available in the disk cache.
 
 ## Host dry-run (Windows/macOS/Linux)
 
