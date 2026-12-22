@@ -114,7 +114,7 @@ Hold the middle Home button for three seconds and release to start Yomi. Tap Exi
 
 **Power and sleep:** release the power button while using Yomi to return to the stock interface. Once My Files is visible, press Power again to sleep normally. Yomi also exits after ten minutes without a tap or button press, allowing the stock interface to manage automatic sleep and wake. If the system is suspended through systemd, the reader service is stopped before sleep. Open Yomi again after waking and use **Resume** for the last saved reading position.
 
-When upgrading an existing installation, rebuild and replace **both** binaries and the service files. Stop Yomi and its launcher before copying the new binaries, then reload systemd and start the launcher:
+When an upgrade includes launcher or service changes, rebuild and replace **both** binaries and the service files. Stop Yomi and its launcher before copying the new binaries, then reload systemd and start the launcher:
 
 ```bash
 ssh root@10.11.99.1 'systemctl stop yomi-rm-launcher.service yomi-rm.service'
@@ -139,6 +139,25 @@ systemctl start xochitl.service
 ```
 
 To launch from My Files, create a dedicated Yomi Reader document and put its full `.metadata` path (under `/home/root/.local/share/remarkable/xochitl/`) in `/home/root/.config/yomi-rm/launcher-notebook`. Restart `yomi-rm-launcher.service`. The launcher detects when that exact document is opened in the stock reader. Exit returns to My Files so the same shortcut can be opened again.
+
+### In-app updates
+
+Open **Settings** and tap **Check for update**. Yomi checks the latest stable
+GitHub release for the reMarkable binary and compares its tag to the installed
+version. If a newer release is available, tap **Install & restart**. The tablet
+needs internet access to GitHub. The download is verified against GitHub's
+SHA-256 asset digest before replacing the binary, and Yomi restarts with your
+saved settings and reading progress. The previous executable is retained at
+`/home/root/apps/yomi-rm.previous`.
+
+Install a version with this feature once over SSH if your current binary
+predates it. Each tagged GitHub release embeds its own version. For a local
+build, use `-X yomi-reader/yomirm/update.Version=v0.2.1-dev` in the Go linker
+flags (substitute the latest tag you built from) to check for subsequent
+releases. Builds without a version report `dev` and can explicitly install the
+latest release.
+Launcher and systemd service changes still use the manual upgrade procedure
+above.
 
 ### SSH launch
 

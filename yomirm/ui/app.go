@@ -14,6 +14,7 @@ import (
 	"yomi-reader/yomirm/config"
 	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
+	"yomi-reader/yomirm/update"
 )
 
 // App is the top-level UI state machine.
@@ -54,14 +55,16 @@ type App struct {
 	nextChapter    *chapterPrefetch
 
 	// Settings / on-screen keyboard.
-	settingsSel settingsField
-	settingsMsg string
-	editTitle   string
-	editBuf     string
-	editSecret  bool
-	kbPage      kbPage
-	kbShift     bool
-	kbFrame     []byte // previous keyboard frame, only while editing
+	settingsSel     settingsField
+	settingsMsg     string
+	updateMsg       string
+	availableUpdate *update.Release
+	editTitle       string
+	editBuf         string
+	editSecret      bool
+	kbPage          kbPage
+	kbShift         bool
+	kbFrame         []byte // previous keyboard frame, only while editing
 }
 
 type viewKind int
@@ -123,6 +126,10 @@ func (a *App) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			if err := a.handle(e); err != nil {
+				var restart *update.RestartRequired
+				if errors.As(err, &restart) {
+					return err
+				}
 				if errors.Is(err, errExit) {
 					log.Print("Exit requested")
 					return nil

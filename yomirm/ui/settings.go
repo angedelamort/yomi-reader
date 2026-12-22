@@ -9,6 +9,7 @@ import (
 	"yomi-reader/yomirm/config"
 	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
+	"yomi-reader/yomirm/update"
 )
 
 type settingsField int
@@ -18,6 +19,8 @@ const (
 	fieldUser
 	fieldPass
 	fieldSave
+	fieldCheckUpdate
+	fieldInstallUpdate
 	fieldBack
 	fieldExit
 	settingsFieldCount
@@ -39,6 +42,8 @@ const (
 // openSettings shows the connection settings screen.
 func (a *App) openSettings(fromError string) {
 	a.settingsMsg = fromError
+	a.updateMsg = ""
+	a.availableUpdate = nil
 	a.settingsSel = fieldServer
 	a.view = viewSettings
 	a.drawSettings()
@@ -90,12 +95,57 @@ func (a *App) activateSettings() error {
 		a.beginEdit("Password", a.cfg.Password, true)
 	case fieldSave:
 		return a.saveAndConnect()
+	case fieldCheckUpdate:
+		a.checkUpdate()
+	case fieldInstallUpdate:
+		return a.installUpdate()
 	case fieldBack:
 		return a.leaveSettings(false)
 	case fieldExit:
 		return errExit
 	}
 	return nil
+}
+
+func (a *App) checkUpdate() {
+	a.availableUpdate = nil
+	a.updateMsg = "Checking GitHub for updates..."
+	a.drawSettings()
+	release, err := update.Check(a.ctx)
+	switch {
+	case err != nil:
+		a.updateMsg = err.Error()
+	case release == nil:
+		a.updateMsg = "Yomi is up to date."
+	case !update.Supported():
+		a.updateMsg = fmt.Sprintf("Release %s available. Install on the tablet.", release.Tag)
+	default:
+		a.availableUpdate = release
+		a.updateMsg = fmt.Sprintf("Release %s available (%.1f MB). Tap Install & restart to update.", release.Tag, float64(release.Size)/(1<<20))
+	}
+	a.drawSettings()
+}
+
+func (a *App) installUpdate() error {
+	release := a.availableUpdate
+	if release == nil {
+		return nil
+	}
+	a.availableUpdate = nil
+	a.updateMsg = fmt.Sprintf("Downloading and verifying %s...", release.Tag)
+	a.drawSettings()
+	path, err := update.Install(a.ctx, release)
+	if err != nil {
+		a.updateMsg = fmt.Sprintf("Update failed: %v", err)
+		a.drawSettings()
+		return nil
+	}
+	if a.ctx.Err() != nil {
+		return nil
+	}
+	a.updateMsg = "Update installed. Restarting Yomi..."
+	a.drawSettings()
+	return &update.RestartRequired{Path: path}
 }
 
 func (a *App) leaveSettings(connected bool) error {
@@ -148,6 +198,10 @@ func (a *App) drawSettings() {
 		}
 	}
 
+	updateValue := ""
+	if a.availableUpdate != nil {
+		updateValue = a.availableUpdate.Tag
+	}
 	rows := []struct {
 		label string
 		value string
@@ -156,6 +210,8 @@ func (a *App) drawSettings() {
 		{"Username", a.cfg.Username},
 		{"Password", maskSecret(a.cfg.Password)},
 		{"Save & connect", ""},
+		{"Check for update", ""},
+		{"Install & restart", updateValue},
 		{"Back", ""},
 		{"Exit Yomi", ""},
 	}
@@ -170,7 +226,20 @@ func (a *App) drawSettings() {
 			fillRect(img, image.Rect(16, y0+6, a.w-16, y0+settingsRowH-6), colGray)
 			line = "> " + line
 		}
-		drawString(img, 40, yMid, line, colBlack)
+		color := colBlack
+		if settingsField(i) == fieldInstallUpdate && a.availableUpdate == nil {
+			color = colDark
+		}
+		drawString(img, 40, yMid, line, color)
+	}
+	updateTop := settingsTop + int(settingsFieldCount)*settingsRowH + 45
+	drawString(img, 40, updateTop, "Yomi version: "+update.Version, colDark)
+	for i, line := range wrap(a.updateMsg, maxChars) {
+		y := updateTop + (i+1)*(glyphH*fontScaleBody+8)
+		if y >= a.h-100 {
+			break
+		}
+		drawString(img, 40, y, line, colBlack)
 	}
 	drawString(img, 40, a.h-50, "Home = back without reconnect", colDark)
 	_ = a.drawFrame(img, true)

@@ -38,9 +38,10 @@ jobs:
           GOARCH: arm
           GOARM: "7"
           CGO_ENABLED: "0"
+          VERSION: ${{ steps.vars.outputs.tag }}
         run: |
           mkdir -p dist
-          go build -ldflags="-s -w" -o dist/yomi-rm-linux-armv7 ./cmd/yomi-rm
+          go build -ldflags="-s -w -X yomi-reader/yomirm/update.Version=$VERSION" -o dist/yomi-rm-linux-armv7 ./cmd/yomi-rm
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4

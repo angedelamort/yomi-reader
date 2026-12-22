@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -25,6 +26,7 @@ import (
 	"yomi-reader/yomirm/fb"
 	"yomi-reader/yomirm/input"
 	"yomi-reader/yomirm/ui"
+	"yomi-reader/yomirm/update"
 )
 
 func main() {
@@ -38,7 +40,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *cfgPath, *fbPath, *testPattern, *noXochitl); err != nil && err != context.Canceled {
+	err := run(ctx, *cfgPath, *fbPath, *testPattern, *noXochitl)
+	var restart *update.RestartRequired
+	if errors.As(err, &restart) {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("Restarting after update: %s", restart.Path)
+		err = update.Restart(restart.Path)
+	}
+	if err != nil && err != context.Canceled {
 		log.Fatal(err)
 	}
 }
