@@ -43,7 +43,7 @@ Do **not** install on `/` — the rootfs is ~228 MB and nearly full; `/home` h
 
 ### 1. Download or build
 
-Download [yomi-rm-linux-armv7](https://github.com/angedelamort/yomi-read/releases/latest/download/yomi-rm-linux-armv7) from the latest GitHub release and save it as `dist/yomi-rm`.
+Download [yomi-rm-linux-armv7](https://github.com/angedelamort/yomi-reader/releases/latest/download/yomi-rm-linux-armv7) from the latest GitHub release and save it as `dist/yomi-rm`.
 
 To build from source (from the repo root):
 

@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	repoURL       = "https://github.com/angedelamort/yomi-read"
-	latestURL     = "https://api.github.com/repos/angedelamort/yomi-read/releases/latest"
+	repoURL       = "https://github.com/angedelamort/yomi-reader"
+	latestURL     = "https://api.github.com/repos/angedelamort/yomi-reader/releases/latest"
 	assetName     = "yomi-rm-linux-armv7"
 	maxBinarySize = 64 << 20
 )
@@ -75,7 +75,6 @@ func check(ctx context.Context, client *http.Client, endpoint, current string) (
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
 			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
 			Size   int64  `json:"size"`
 			Digest string `json:"digest"`
 		} `json:"assets"`
@@ -96,14 +95,17 @@ func check(ctx context.Context, client *http.Client, endpoint, current string) (
 		if asset.Name != assetName {
 			continue
 		}
-		if asset.URL != repoURL+"/releases/download/"+release.Tag+"/"+assetName || asset.Size <= 0 || asset.Size > maxBinarySize {
+		if asset.Size <= 0 || asset.Size > maxBinarySize {
 			return nil, errors.New("invalid reMarkable release asset")
 		}
 		digest, err := hex.DecodeString(strings.TrimPrefix(asset.Digest, "sha256:"))
 		if err != nil || !strings.HasPrefix(asset.Digest, "sha256:") || len(digest) != sha256.Size {
 			return nil, errors.New("GitHub release has no valid SHA-256 digest")
 		}
-		return &Release{Tag: release.Tag, URL: asset.URL, Size: asset.Size, digest: digest}, nil
+		// Construct the trusted asset URL from the tag and filename so a GitHub
+		// repository rename can redirect both the API and the asset download.
+		url := repoURL + "/releases/download/" + release.Tag + "/" + assetName
+		return &Release{Tag: release.Tag, URL: url, Size: asset.Size, digest: digest}, nil
 	}
 	return nil, errors.New("latest release has no reMarkable binary")
 }

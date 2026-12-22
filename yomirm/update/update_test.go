@@ -36,7 +36,7 @@ func TestCheckRelease(t *testing.T) {
 					"tag_name": tag,
 					"assets": []map[string]any{{
 						"name":                 tc.asset,
-						"browser_download_url": repoURL + "/releases/download/" + tag + "/" + tc.asset,
+						"browser_download_url": "https://github.com/angedelamort/renamed-repo/releases/download/" + tag + "/" + tc.asset,
 						"size":                 6,
 						"digest":               tc.checksum,
 					}},
@@ -47,7 +47,7 @@ func TestCheckRelease(t *testing.T) {
 			if (err != nil) != tc.wantError || (got != nil) != tc.wantUpdate {
 				t.Fatalf("check returned %v, %v", got, err)
 			}
-			if got != nil && (got.Tag != tag || got.Size != 6) {
+			if got != nil && (got.Tag != tag || got.Size != 6 || got.URL != repoURL+"/releases/download/"+tag+"/"+assetName) {
 				t.Fatalf("unexpected release: %+v", got)
 			}
 		})
