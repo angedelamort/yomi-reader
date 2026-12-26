@@ -111,3 +111,11 @@ JSON under `/api/*` (auth, catalog, progress, favorites, admin). Errors are `{"e
 OPDS 1.2 at `/opds` (session cookie or HTTP Basic with a local account). `GET /healthz` is open.
 
 Run `go test ./...` for parser, merge, path, and archive checks.
+
+## License
+
+Copyright (C) 2026 Sauleil Menard-Lamarre
+
+Yomi Reader is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3. See [LICENSE](LICENSE).

@@ -4,7 +4,8 @@ Native reMarkable 1 client for [yomi-reader](../README.md). The tablet only
 displays pre-rendered 1404×1872 grayscale screens; yomi prepares them via the
 `/eink/...` API.
 
-Design notes: [DESIGN.md](./DESIGN.md).
+Design notes: [DESIGN.md](./DESIGN.md). Licensed under
+[GPL-3.0](../LICENSE), same as the server.
 
 ## Server (already in this repo)
 

@@ -14,6 +14,7 @@ RUN apk add --no-cache ca-certificates tzdata su-exec
 WORKDIR /app
 COPY --from=builder /app/yomi-reader .
 COPY --from=builder /app/static ./static
+COPY --from=builder /app/LICENSE .
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
