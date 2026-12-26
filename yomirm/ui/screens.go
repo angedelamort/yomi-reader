@@ -574,7 +574,11 @@ func (a *App) drawReaderMenu(pixels []byte) error {
 	fillRect(img, image.Rect(0, 135, w, 138), colBlack)
 	fillRect(img, image.Rect(0, h-readerMenuHeight, w, h), colWhite)
 	fillRect(img, image.Rect(0, h-readerMenuHeight, w, h-readerMenuHeight+3), colBlack)
-	button(img, layout.back, "Series", "", false, true)
+	backLabel := "Series"
+	if a.fromRecents {
+		backLabel = "Recents"
+	}
+	button(img, layout.back, backLabel, "", false, true)
 	button(img, layout.close, "Close", "", false, true)
 	uiText(img, image.Rect(layout.title.Min.X, layout.title.Min.Y, layout.title.Max.X, 76), a.series[a.selSerie].Title, 36, true, colBlack, true, 1)
 	chapter := "Chapter " + chapterLabel(a.chapters[a.selChap])
@@ -629,7 +633,7 @@ func (a *App) handleReaderMenu(p image.Point) error {
 	_, h := a.readerSize()
 	switch {
 	case p.In(layout.back):
-		a.backToChapters()
+		a.leaveReader()
 	case p.In(layout.close):
 		return a.toggleReaderMenu()
 	case p.In(layout.fit):

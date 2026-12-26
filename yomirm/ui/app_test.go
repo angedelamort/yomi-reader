@@ -409,6 +409,20 @@ func TestLibraryNavigationAndReaderActions(t *testing.T) {
 	if a.homeTab != tabRecents || len(a.series) != 2 {
 		t.Fatal("library did not start with the recent reading history")
 	}
+	tap(a.homeLayout().cards[0])
+	if a.view != viewReader || a.selChap != 4 || a.screen != saved {
+		t.Fatal("recents did not resume directly at the saved page")
+	}
+	press(input.KeyHome)
+	if a.view != viewSeries || a.homeTab != tabRecents {
+		t.Fatal("back did not return directly to recents")
+	}
+	press(input.Confirm)
+	press(input.Confirm)
+	tap(a.readerMenuLayout().back)
+	if a.view != viewSeries || a.homeTab != tabRecents {
+		t.Fatal("reader menu did not return directly to recents")
+	}
 	tap(a.homeLayout().tabs[1])
 	if a.homeTab != tabUpdates || a.series[0].ID != series[len(series)-1].ID {
 		t.Fatal("updates tab did not display recent updates")

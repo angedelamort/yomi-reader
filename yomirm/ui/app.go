@@ -40,6 +40,7 @@ type App struct {
 	mode          string
 	cachePrefix   string
 	readSinceOpen bool
+	fromRecents   bool
 
 	view viewKind
 
@@ -287,10 +288,15 @@ func (a *App) openChapters() error {
 	a.chapters = list
 	a.mode = seriesMode(se)
 	a.readSinceOpen = false
+	a.fromRecents = false
 	a.selChap, a.chapterPage = 0, 0
 	if i := a.resumeChapter(); i >= 0 {
 		a.selChap = i
 		a.chapterPage = i / chapterPageSize
+		if a.homeTab == tabRecents {
+			a.fromRecents = true
+			return a.resumeReader(i)
+		}
 	}
 	a.view = viewChapters
 	a.drawChapters()
@@ -493,9 +499,13 @@ func (a *App) displayChapter(chapter, screen int, info *api.ScreensInfo, mode st
 	return nil
 }
 
-func (a *App) backToChapters() {
+func (a *App) leaveReader() {
 	a.stopPrefetch()
 	a.menu = false
+	if a.fromRecents {
+		a.backToHome()
+		return
+	}
 	a.view = viewChapters
 	a.drawChapters()
 }
@@ -507,7 +517,7 @@ func (a *App) handleReader(e input.Event) error {
 	}
 	switch e.Kind {
 	case input.KeyHome:
-		a.backToChapters()
+		a.leaveReader()
 	case next:
 		return a.turn(1)
 	case prev:
